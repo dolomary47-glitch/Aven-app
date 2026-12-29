@@ -34,6 +34,7 @@ interface GenerateProjectModalProps {
   existingProjects: Project[];
   defaultProjectDir: string;
   effectiveOs: HostOS;
+  ignoredDirs?: string[];
   onClose: () => void;
   onGenerated: (draftId: string, project: Project) => void;
   onGenerationFailed: (draftId: string, error: string) => void;
@@ -49,6 +50,7 @@ export function GenerateProjectModal({
   existingProjects,
   defaultProjectDir,
   effectiveOs,
+  ignoredDirs,
   onClose,
   onGenerated,
   onGenerationFailed,
@@ -103,6 +105,7 @@ export function GenerateProjectModal({
       existingProjects,
       signal: controller.signal,
       onProgress: (ev) => setProgress(ev),
+      ignoredDirs,
     });
 
     if (res.ok && res.project) {

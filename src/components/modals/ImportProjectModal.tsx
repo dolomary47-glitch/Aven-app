@@ -1,9 +1,15 @@
 import { useState, useEffect } from 'react';
-import { FolderOpen, Info, X } from 'lucide-react';
+import { FolderOpen, Info, Loader2, X } from 'lucide-react';
 import { HostOS, Project, ProjectType } from '../../types/aven';
 import { ACCENT_SWATCHES } from '../../data/templates';
 import { flattenFileMap, makeId, slugify } from '../../services/storage';
 import { getPathSeparator, getSampleImportFolders } from '../../services/platform';
+import { isTauriRuntime } from '../../services/tauriBridge';
+import {
+  fsErrorMessage,
+  importExistingFolder,
+  pickFolderDialog,
+} from '../../services/fsBridge';
 import { AvenSelect } from '../common/AvenSelect';
 
 interface ImportProjectModalProps {
@@ -11,6 +17,7 @@ interface ImportProjectModalProps {
   defaultProjectDir: string;
   effectiveOs: HostOS;
   userName: string;
+  ignoredDirs?: string[];
   onClose: () => void;
   onImport: (project: Project) => void;
 }
@@ -20,6 +27,7 @@ export function ImportProjectModal({
   defaultProjectDir,
   effectiveOs,
   userName,
+  ignoredDirs,
   onClose,
   onImport,
 }: ImportProjectModalProps) {
@@ -30,6 +38,7 @@ export function ImportProjectModal({
   const [techInput, setTechInput] = useState('');
   const [detectGit, setDetectGit] = useState(true);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const sep = getPathSeparator(effectiveOs);
   const sampleFolders = getSampleImportFolders(effectiveOs, userName);
@@ -44,8 +53,21 @@ export function ImportProjectModal({
       setTechInput('');
       setDetectGit(true);
       setError('');
+      setBusy(false);
     }
   }, [open, defaultProjectDir, sep]);
+
+  const handleBrowse = async () => {
+    try {
+      const picked = await pickFolderDialog();
+      if (picked) {
+        setFolderPath(picked);
+        if (error) setError('');
+      }
+    } catch (err) {
+      setError(fsErrorMessage(err));
+    }
+  };
 
   if (!open) return null;
 
@@ -57,7 +79,7 @@ export function ImportProjectModal({
     setError('');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanPath = folderPath.trim().replace(/[\\/]+$/, '');
     const cleanDefault = defaultProjectDir.trim().replace(/[\\/]+$/, '');
@@ -65,6 +87,57 @@ export function ImportProjectModal({
       setError('Enter the full path to an existing project folder.');
       return;
     }
+
+    if (isTauriRuntime()) {
+      setBusy(true);
+      setError('');
+      try {
+        const info = await importExistingFolder(cleanPath, ignoredDirs ?? []);
+        const now = new Date().toISOString();
+        const inferredName =
+          name.trim() || info.packageName || info.name || cleanPath.split(/[\\/]/).pop() || 'Imported Project';
+        const project: Project = {
+          id: makeId('proj'),
+          name: inferredName,
+          slug: slugify(inferredName),
+          description:
+            description.trim() || `Existing local folder registered from ${info.path}.`,
+          path: info.path,
+          type,
+          category: 'Imported',
+          templateId: 'empty',
+          status: 'Active',
+          favorite: false,
+          technologies: techInput
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          accentColor: ACCENT_SWATCHES[Math.floor(Math.random() * ACCENT_SWATCHES.length)],
+          createdAt: now,
+          lastOpenedAt: now,
+          folderAvailable: true,
+          files: info.files,
+          tasks: [],
+          notes: [],
+          git: {
+            initialized: detectGit && info.hasGit,
+            branch: 'main',
+            branches: ['main'],
+            changes: [],
+            commits: [],
+            lastCommittedSnapshot: {},
+          },
+        };
+        onImport(project);
+        onClose();
+      } catch (err) {
+        setError(fsErrorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     const inferredName = name.trim() || cleanPath.split(/[\\/]/).pop() || 'Imported Project';
     const now = new Date().toISOString();
     const files = [
@@ -184,6 +257,16 @@ export function ImportProjectModal({
                 autoFocus
                 className="w-full bg-transparent text-sm font-mono text-[var(--text-primary)] focus:outline-none"
               />
+              {isTauriRuntime() && (
+                <button
+                  type="button"
+                  onClick={handleBrowse}
+                  disabled={busy}
+                  className="aven-press shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                >
+                  Browse…
+                </button>
+              )}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
               <span>Quick fill:</span>
@@ -278,9 +361,11 @@ export function ImportProjectModal({
           </button>
           <button
             type="submit"
-            className="btn-primary px-4 py-2 text-xs font-medium rounded-xl whitespace-nowrap shrink-0"
+            disabled={busy}
+            className="btn-primary px-4 py-2 text-xs font-medium rounded-xl whitespace-nowrap shrink-0 disabled:opacity-60 inline-flex items-center gap-1.5"
           >
-            Import Folder
+            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {busy ? 'Scanning…' : 'Import Folder'}
           </button>
         </div>
       </form>

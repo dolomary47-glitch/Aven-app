@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -27,6 +27,8 @@ import { EmptyStateIllustration } from '../common/EmptyStateIllustration';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { CodeEditor } from './CodeEditor';
 import { FileExtBadge, SemanticFolderIcon } from './FileTreeIcons';
+import { isTauriRuntime } from '../../services/tauriBridge';
+import { fsErrorMessage } from '../../services/fsBridge';
 
 interface WorkspaceFilesProps {
   project: Project;
@@ -39,6 +41,7 @@ interface WorkspaceFilesProps {
   onDeleteEntry: (path: string) => void;
   onSimulateExternalEdit: () => void;
   onRevealInSystem: (path: string) => void;
+  onLoadFileContent?: (path: string) => Promise<void>;
   onOpenFileInEditor: (path: string) => void;
 }
 
@@ -53,6 +56,7 @@ export function WorkspaceFiles({
   onDeleteEntry,
   onSimulateExternalEdit,
   onRevealInSystem,
+  onLoadFileContent,
   onOpenFileInEditor,
 }: WorkspaceFilesProps) {
   const initialFiles = useMemo(
@@ -75,6 +79,8 @@ export function WorkspaceFiles({
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null);
+  const [contentError, setContentError] = useState<{ path: string; message: string } | null>(null);
+  const loadingPathsRef = useRef(new Set<string>());
 
   // Filter open tabs to still-existing files (handles external deletes / project switches)
   const validTabs = useMemo(
@@ -119,6 +125,29 @@ export function WorkspaceFiles({
       ? (draftsByPath[selectedNode.path] ?? selectedNode.content ?? '')
       : '';
   const activeIsDirty = selectedNode?.type === 'file' && isFileDirty(selectedNode.path);
+
+  // Tauri: file contents are metadata-only until opened — lazy-load via
+  // the Rust `read_file_text` command (handles binary/oversized errors).
+  const selectedPathForLoad = selectedNode?.type === 'file' ? selectedNode.path : null;
+  const selectedContentLoaded = selectedNode?.type === 'file' && selectedNode.content !== undefined;
+  useEffect(() => {
+    if (!isTauriRuntime() || !onLoadFileContent || !selectedPathForLoad || selectedContentLoaded) return;
+    if (contentError?.path === selectedPathForLoad) return;
+    if (loadingPathsRef.current.has(selectedPathForLoad)) return;
+    loadingPathsRef.current.add(selectedPathForLoad);
+    let live = true;
+    onLoadFileContent(selectedPathForLoad)
+      .catch((err) => {
+        if (live) setContentError({ path: selectedPathForLoad, message: fsErrorMessage(err) });
+      })
+      .finally(() => {
+        loadingPathsRef.current.delete(selectedPathForLoad);
+      });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPathForLoad, selectedContentLoaded, contentError?.path]);
 
   const openFile = (path: string) => {
     setSelectedPath(path);
@@ -653,6 +682,22 @@ export function WorkspaceFiles({
             </p>
           </div>
         ) : selectedNode.type === 'file' ? (
+          isTauriRuntime() && selectedNode.content === undefined ? (
+            contentError?.path === selectedNode.path ? (
+              <div className="flex-1 flex flex-col items-center justify-center gap-2 p-8 text-center">
+                <XCircle className="h-6 w-6 text-red-500" />
+                <p className="text-xs font-medium text-[var(--text-primary)]">
+                  Could not load {selectedNode.name}
+                </p>
+                <p className="text-xs text-[var(--text-muted)] max-w-sm">{contentError.message}</p>
+              </div>
+            ) : (
+              <div className="flex-1 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                Loading {selectedNode.name}…
+              </div>
+            )
+          ) : (
           <CodeEditor
             fileName={selectedNode.name}
             value={activeDraft}
@@ -665,6 +710,7 @@ export function WorkspaceFiles({
             }
             onSave={saveActiveFile}
           />
+          )
         ) : (
           <div className="flex-1 p-8 space-y-4">
             <div className="flex items-center gap-2.5">

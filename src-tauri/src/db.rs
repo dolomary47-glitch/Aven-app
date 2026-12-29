@@ -172,6 +172,19 @@ fn jbool(v: &Value, key: &str) -> i64 {
     }
 }
 
+/// Recursively removes `content` keys from a `FileNode` JSON tree so
+/// file bodies never land in SQLite.
+fn strip_file_node_contents(node: &mut Value) {
+    if let Value::Object(map) = node {
+        map.remove("content");
+        if let Some(children) = map.get_mut("children").and_then(Value::as_array_mut) {
+            for child in children {
+                strip_file_node_contents(child);
+            }
+        }
+    }
+}
+
 fn parse_json(s: &str) -> Value {
     serde_json::from_str(s).unwrap_or(Value::Null)
 }
@@ -417,6 +430,15 @@ fn upsert_project_tx(tx: &rusqlite::Transaction, p: &Value) -> Result<(), AvenEr
     let tasks = obj.remove("tasks").unwrap_or_else(|| json!([]));
     let notes = obj.remove("notes").unwrap_or_else(|| json!([]));
 
+    // File contents are disk-only in the desktop app — the tree persists
+    // as metadata and `read_file_text` lazy-loads content on demand.
+    // Stripping here is the single choke point for every write path.
+    if let Some(files) = obj.get_mut("files").and_then(Value::as_array_mut) {
+        for node in files {
+            strip_file_node_contents(node);
+        }
+    }
+
     let (pid, name, slug, path, status, ptype, category, template_id, favorite, accent, last_opened, created, archived) =
         project_columns(p);
 
@@ -451,6 +473,59 @@ pub fn upsert_project(conn: &mut Connection, p: &Value) -> Result<(), AvenError>
 pub fn delete_project_record(conn: &Connection, id: &str) -> Result<(), AvenError> {
     conn.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
     Ok(())
+}
+
+/// Fetch a single project's stored document (tasks/notes live in their
+/// own tables and are NOT included — use `load_state` for the full graph).
+pub fn get_project(conn: &Connection, id: &str) -> Result<Option<Value>, AvenError> {
+    let raw: Option<String> = conn
+        .query_row("SELECT data_json FROM projects WHERE id = ?1", params![id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(raw.map(|s| parse_json(&s)).filter(|v| v.is_object()))
+}
+
+/// Patch fields on a stored project: `null` removes the key, any other
+/// value sets it. Indexed columns are recomputed from the merged doc so
+/// `path`/`status`/`archived_at` stay queryable. Task/note child tables
+/// are untouched. Returns the updated project document.
+pub fn patch_project(
+    conn: &Connection,
+    id: &str,
+    patch: &Value,
+) -> Result<Value, AvenError> {
+    let Value::Object(patch_map) = patch else {
+        return Err(AvenError::InvalidInput("project patch must be an object".into()));
+    };
+    let mut project = get_project(conn, id)?
+        .ok_or_else(|| AvenError::NotFound(format!("project not found: {id}")))?;
+    let Value::Object(obj) = &mut project else {
+        return Err(AvenError::Internal("corrupt project record".into()));
+    };
+    for (k, v) in patch_map {
+        if v.is_null() {
+            obj.remove(k);
+        } else {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+    // File contents are disk-only — strip defensively on every write.
+    if let Some(files) = obj.get_mut("files").and_then(Value::as_array_mut) {
+        for node in files {
+            strip_file_node_contents(node);
+        }
+    }
+    let (pid, name, slug, path, status, ptype, category, template_id, favorite, accent, last_opened, created, archived) =
+        project_columns(&project);
+    conn.execute(
+        "UPDATE projects SET name=?2, slug=?3, path=?4, status=?5, type=?6, category=?7,
+            template_id=?8, favorite=?9, accent_color=?10, last_opened_at=?11,
+            created_at=?12, archived_at=?13, data_json=?14 WHERE id=?1",
+        params![pid, name, slug, path, status, ptype, category, template_id, favorite,
+            accent, last_opened, created, archived, project.to_string()],
+    )?;
+    Ok(project)
 }
 
 fn task_sort_order(

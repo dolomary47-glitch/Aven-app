@@ -55,6 +55,7 @@ interface ProjectWorkspaceProps {
   onCopyPath: (text: string) => void;
   onCreateEntry: (parentPath: string, name: string, type: 'file' | 'folder') => void;
   onSaveFile: (path: string, content: string) => void;
+  onLoadFileContent?: (path: string) => Promise<void>;
   onRenameEntry: (path: string, newName: string) => void;
   onDeleteEntry: (path: string) => void;
   onSimulateExternalEdit: () => void;
@@ -302,6 +303,7 @@ export function ProjectWorkspace(props: ProjectWorkspaceProps) {
               onDeleteEntry={props.onDeleteEntry}
               onSimulateExternalEdit={props.onSimulateExternalEdit}
               onRevealInSystem={props.onRevealInSystem}
+              onLoadFileContent={props.onLoadFileContent}
               onOpenFileInEditor={(filePath) => props.onOpenEditor(activeEditor.id, filePath)}
             />
           </div>
@@ -377,6 +379,7 @@ export function ProjectWorkspace(props: ProjectWorkspaceProps) {
               ignoredDirs={props.ignoredDirs}
               onOpenInFiles={() => props.onChangeTab('files')}
               onSaveDoc={props.onSaveFile}
+              onLoadFileContent={props.onLoadFileContent}
             />
           </div>
         )}

@@ -4,6 +4,7 @@ use crate::db::{self, Db};
 use crate::error::AvenError;
 use crate::platform;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 
 /// Resolved AVEN directory layout. All paths are absolute and validated
@@ -37,6 +38,11 @@ pub struct AppState {
     pub dirs: AvenDirs,
     /// SQLite handle shared with `spawn_blocking` workers.
     pub db: Db,
+    /// Active project file watcher (`notify` debouncer). Only one
+    /// project is watched at a time; `None` when no project is open.
+    /// `Arc` so commands can clone it into `spawn_blocking` workers.
+    pub watcher:
+        Arc<Mutex<Option<notify_debouncer_mini::Debouncer<notify::RecommendedWatcher>>>>,
     #[allow(dead_code)] // used by event-emitting commands in later phases
     pub app_handle: AppHandle,
 }
@@ -53,6 +59,7 @@ impl AppState {
         Ok(Self {
             dirs,
             db,
+            watcher: Arc::new(Mutex::new(None)),
             app_handle: app.clone(),
         })
     }
@@ -61,7 +68,10 @@ impl AppState {
     /// total (no panics): later phases register PTY kills, watcher drops,
     /// and SQLite checkpoint/flush through this single entry point.
     pub fn shutdown(&self) {
+        // Stop the file watcher first so no events fire during teardown.
+        if let Ok(mut guard) = self.watcher.lock() {
+            *guard = None;
+        }
         // Phase 4+: kill PTY sessions; Phase 1 store: flush + checkpoint.
-        // Nothing to tear down yet — the hook exists so ordering is fixed.
     }
 }

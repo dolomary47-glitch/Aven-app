@@ -25,6 +25,8 @@ import {
 } from './projectDraft';
 import type { GitState } from '../types/aven';
 import { isTauriRuntime } from './tauriBridge';
+import { scaffoldProject, scanProjectTree } from './fsBridge';
+import { flattenFileMap } from './storage';
 
 function createInitialGitState(initialMessage: string): GitState {
   return {
@@ -461,6 +463,8 @@ export interface RunGenerationOptions {
   existingProjects: Project[];
   signal?: AbortSignal;
   onProgress?: (event: GenerationProgressEvent) => void;
+  /** Extra dirs to prune from the post-scaffold tree (Tauri only). */
+  ignoredDirs?: string[];
 }
 
 export interface RunGenerationResult {
@@ -508,7 +512,7 @@ function stageTick(
 export async function runProjectGeneration(
   options: RunGenerationOptions
 ): Promise<RunGenerationResult> {
-  const { draft, targetPath, existingProjects, signal, onProgress } = options;
+  const { draft, targetPath, existingProjects, signal, onProgress, ignoredDirs } = options;
   const warnings: string[] = [];
 
   try {
@@ -643,8 +647,22 @@ export async function runProjectGeneration(
       );
     }
 
-    // 8. Finalize
+    // 8. Finalize — in the desktop runtime the file tree is materialized
+    // on disk first, then re-scanned so `project.files` is metadata-only
+    // (contents lazy-load via `read_file_text`).
     await stageTick('finalizing', 'Project registered in AVEN', 100, project.name, onProgress, signal);
+    if (isTauriRuntime()) {
+      try {
+        await scaffoldProject(pathCheck.normalizedPath, flattenFileMap(project.files));
+        project.files = await scanProjectTree(pathCheck.normalizedPath, ignoredDirs ?? []);
+      } catch (err) {
+        return {
+          ok: false,
+          warnings,
+          error: `Failed to write project files to disk: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
     return {
       ok: true,
       project,

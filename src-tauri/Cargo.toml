@@ -22,6 +22,14 @@ serde_json = "1"
 thiserror = "=2.0.21"
 dirs = "6"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
+notify = "8"
+notify-debouncer-mini = "0.7"
+# tauri-plugin-dialog was rejected: its rfd dep pins gtk-sys 0.18 which
+# conflicts with tauri 2.13's gtk-sys 0.19. tinyfiledialogs has no
+# native-link conflicts and covers pick-folder/pick-file on all OSes.
+tinyfiledialogs = "=3.9.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+trash = "=5.2.9"
 
 [dev-dependencies]
 tempfile = "3"

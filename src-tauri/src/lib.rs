@@ -9,6 +9,7 @@
 mod commands;
 mod db;
 mod error;
+mod fsops;
 mod platform;
 mod state;
 
@@ -106,6 +107,23 @@ pub fn run() {
             commands::store::log_activity,
             commands::store::set_ui_state,
             commands::store::reset_workspace_to_empty,
+            commands::fs::pick_folder_dialog,
+            commands::fs::pick_file_dialog,
+            commands::fs::list_project_tree,
+            commands::fs::read_file_text,
+            commands::fs::write_file_atomic,
+            commands::fs::create_entry,
+            commands::fs::rename_entry,
+            commands::fs::delete_entry,
+            commands::fs::scaffold_project,
+            commands::fs::import_existing_folder,
+            commands::fs::reveal_in_file_manager,
+            commands::fs::delete_absolute_path,
+            commands::fs::watch_project,
+            commands::fs::unwatch_project,
+            commands::archive::preview_archive_project,
+            commands::archive::archive_project,
+            commands::archive::restore_project,
         ])
         .build(tauri::generate_context!())
         .expect("error while building AVEN");

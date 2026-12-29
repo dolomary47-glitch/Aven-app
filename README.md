@@ -105,9 +105,13 @@ projects live wherever you choose (default `~/Projects`).
 - [x] Phase 2 — SQLite persistence (`rusqlite` bundled, WAL, versioned
       migrations, normalized tables, debounced writes, legacy
       localStorage import, `reset_workspace_to_empty`)
-- [ ] Phase 3 — Real filesystem commands + file watcher
+- [x] Phase 3 — Real filesystem commands + file watcher (metadata-only
+      tree scans, lazy `read_file_text`, atomic writes, entry CRUD with
+      trash, project scaffolding/import, native dialogs, `notify`
+      watcher emitting `aven://fs-changed`, `.aven/` disk sync)
 - [ ] Phase 4 — Real Git via `git2`
 - [ ] Phase 5 — Real PTY terminal
-- [ ] Phase 6 — Archive/media/editor services
+- [~] Phase 6 — Archive/media/editor services (real archive/restore with
+      prune + cross-device move done; media & editor detection pending)
 - [ ] Phase 7 — Hardening & cross-platform packaging
 

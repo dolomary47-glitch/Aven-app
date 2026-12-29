@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityEvent,
   AppSettings,
@@ -64,6 +64,25 @@ import {
   installAppUpdate,
 } from './services/updater';
 import { invokeAven, isTauriRuntime, WindowChromeState } from './services/tauriBridge';
+import {
+  createProjectEntry,
+  deleteAbsolutePath,
+  deleteProjectEntry,
+  fsErrorMessage,
+  importExistingFolder,
+  readProjectFile,
+  renameProjectEntry,
+  revealInFileManager,
+  scaffoldProject,
+  archiveProject,
+  previewArchiveProject,
+  restoreProject,
+  scanProjectTree,
+  unwatchProject,
+  watchProject,
+  writeProjectFile,
+} from './services/fsBridge';
+import type { ArchivePreview, FsChangedPayload } from './services/fsBridge';
 import { resolveEditorsForOS } from './data/editors';
 import { Sidebar } from './components/layout/Sidebar';
 import { WindowBar } from './components/layout/WindowBar';
@@ -86,6 +105,27 @@ import { ConfirmDialog } from './components/common/ConfirmDialog';
 import { ToastStack } from './components/common/ToastStack';
 import { LaunchReveal } from './components/common/LaunchReveal';
 import { UpdateBanner } from './components/common/UpdateBanner';
+
+/**
+ * Merge a freshly scanned metadata-only tree with the in-memory tree,
+ * preserving lazily-loaded file `content` for paths that still exist.
+ */
+function mergeScannedFiles(existing: FileNode[], scanned: FileNode[]): FileNode[] {
+  const contentByPath = new Map<string, string>();
+  const collect = (nodes: FileNode[]) =>
+    nodes.forEach((n) => {
+      if (n.type === 'file' && n.content !== undefined) contentByPath.set(n.path, n.content);
+      if (n.children) collect(n.children);
+    });
+  collect(existing);
+  const merge = (nodes: FileNode[]): FileNode[] =>
+    nodes.map((n) => {
+      const content = contentByPath.get(n.path);
+      const merged: FileNode = content !== undefined ? { ...n, content } : n;
+      return n.children ? { ...merged, children: merge(n.children) } : merged;
+    });
+  return merge(scanned);
+}
 
 export default function App() {
   const isDesktopRuntime = isTauriRuntime();
@@ -138,6 +178,7 @@ export default function App() {
 
   const [unregisterTarget, setUnregisterTarget] = useState<Project | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<Project | null>(null);
+  const [archivePreview, setArchivePreview] = useState<ArchivePreview | null>(null);
   const [deleteFilesTarget, setDeleteFilesTarget] = useState<Project | null>(null);
   const [deleteDraftTarget, setDeleteDraftTarget] = useState<ProjectDraftRecord | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -280,6 +321,13 @@ export default function App() {
     [activeProjectId, store.projects]
   );
 
+  // Refs keep long-lived callbacks (fs watcher, tree refresh) reading the
+  // latest store without retriggering effects on every keystroke.
+  const projectsRef = useRef<Project[]>(store.projects);
+  projectsRef.current = store.projects;
+  const activeProjectRef = useRef<Project | null>(activeProject);
+  activeProjectRef.current = activeProject;
+
   const latestProject = useMemo(() => {
     const active = store.projects.filter((p) => p.status !== 'Archived');
     if (active.length === 0) return null;
@@ -368,6 +416,63 @@ export default function App() {
     return () => mq.removeEventListener('change', handleResize);
   }, []);
 
+  // Debounced writer that mirrors `.aven/` metadata files to disk for
+  // AVEN-managed projects (draft-generated or projects that already have
+  // a `.aven` folder). Hash-gated so unrelated project updates don't
+  // rewrite files, which also prevents watcher echo loops.
+  const avenSyncTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const avenSyncHashes = useRef(new Map<string, string>());
+
+  const scheduleAvenDiskSync = useCallback(
+    (project: Project) => {
+      if (!isDesktopRuntime || !project.path) return;
+      const managed =
+        Boolean(project.originDraftId) ||
+        project.files.some((n) => n.type === 'folder' && n.name === '.aven');
+      if (!managed) return;
+
+      const payload: { path: string; content: string }[] = [];
+      const walk = (nodes: FileNode[]) =>
+        nodes.forEach((n) => {
+          if (n.type === 'file' && n.path.startsWith('.aven/') && typeof n.content === 'string') {
+            payload.push({ path: n.path, content: n.content });
+          }
+          if (n.children) walk(n.children);
+        });
+      walk(project.files);
+
+      const hash = JSON.stringify(payload);
+      if (avenSyncHashes.current.get(project.id) === hash) return;
+      avenSyncHashes.current.set(project.id, hash);
+
+      const pending = avenSyncTimers.current.get(project.id);
+      if (pending) clearTimeout(pending);
+      const pid = project.id;
+      const root = project.path;
+      const files = payload;
+      avenSyncTimers.current.set(
+        pid,
+        setTimeout(() => {
+          avenSyncTimers.current.delete(pid);
+          void (async () => {
+            try {
+              // `.aven/notes/` is fully AVEN-managed: clear it so deleted
+              // notes don't linger, then rewrite the current set.
+              await deleteProjectEntry(root, '.aven/notes', false).catch(() => {});
+              for (const f of files) {
+                await writeProjectFile(root, f.path, f.content);
+              }
+            } catch {
+              // Retry on the next project update.
+              avenSyncHashes.current.delete(pid);
+            }
+          })();
+        }, 800)
+      );
+    },
+    [isDesktopRuntime]
+  );
+
   const updateProject = useCallback((projectId: string, updater: (p: Project) => Project) => {
     setStore((prev) => ({
       ...prev,
@@ -376,10 +481,12 @@ export default function App() {
         const next = updater(p);
         // Keep .aven metadata/tasks/notes synchronized for AVEN-managed projects
         const syncedFiles = syncAvenDirectory(next);
-        return syncedFiles === next.files ? next : { ...next, files: syncedFiles };
+        const withFiles = syncedFiles === next.files ? next : { ...next, files: syncedFiles };
+        scheduleAvenDiskSync(withFiles);
+        return withFiles;
       }),
     }));
-  }, []);
+  }, [scheduleAvenDiskSync]);
 
   const handleSaveDraft = useCallback(
     (data: ProjectDraftData, existingId?: string, andGenerate = false) => {
@@ -541,6 +648,31 @@ export default function App() {
 
   const handleCreateProject = useCallback(
     (project: Project) => {
+      if (isDesktopRuntime) {
+        // Materialize the scaffold on disk, then register a metadata-only
+        // tree scanned back from the real directory.
+        void (async () => {
+          try {
+            await scaffoldProject(project.path, flattenFileMap(project.files));
+            const scanned = await scanProjectTree(project.path, store.settings.ignoredDirs);
+            const diskProject: Project = { ...project, files: scanned };
+            setStore((prev) => ({ ...prev, projects: [diskProject, ...prev.projects] }));
+            logActivity({
+              projectId: diskProject.id,
+              projectName: diskProject.name,
+              category: 'project',
+              action: 'created project',
+              target: diskProject.path,
+            });
+            notify('Project created', `${diskProject.name} at ${diskProject.path}`, 'success');
+            setActiveProjectId(diskProject.id);
+            setWorkspaceTab('overview');
+          } catch (err) {
+            notify('Could not create project on disk', fsErrorMessage(err), 'error');
+          }
+        })();
+        return;
+      }
       setStore((prev) => ({
         ...prev,
         projects: [project, ...prev.projects],
@@ -556,7 +688,7 @@ export default function App() {
       setActiveProjectId(project.id);
       setWorkspaceTab('overview');
     },
-    [logActivity, notify]
+    [isDesktopRuntime, store.settings.ignoredDirs, logActivity, notify]
   );
 
   const handleImportProject = useCallback(
@@ -625,6 +757,47 @@ export default function App() {
       if (!project) return;
 
       if (project.status === 'Archived') {
+        if (isDesktopRuntime) {
+          // Real restore: Rust moves the directory back (cross-device
+          // safe) and clears the archive fields in SQLite.
+          void (async () => {
+            try {
+              notify('Restoring project', project.name, 'info');
+              const res = await restoreProject(project.id);
+              let files = project.files;
+              try {
+                files = await scanProjectTree(res.destination, store.settings.ignoredDirs);
+              } catch {
+                // Keep the existing tree if the rescan fails.
+              }
+              updateProject(project.id, (p) => ({
+                ...p,
+                status: 'Active',
+                path: res.destination,
+                archivedFromPath: undefined,
+                archivedAt: undefined,
+                archivedPrunedDirs: undefined,
+                archivedReclaimedBytes: undefined,
+                files,
+              }));
+              logActivity({
+                projectId: project.id,
+                projectName: project.name,
+                category: 'project',
+                action: 'restored from archive to',
+                target: res.destination,
+              });
+              notify(
+                'Project restored',
+                `Moved back to ${res.destination}. Reinstall dependencies when ready.`,
+                'success'
+              );
+            } catch (err) {
+              notify('Restore failed', fsErrorMessage(err), 'error');
+            }
+          })();
+          return;
+        }
         // Restore directly back to original location with .git history intact
         const restoredPath =
           project.archivedFromPath ||
@@ -658,13 +831,84 @@ export default function App() {
       }
 
       // Open confirmation dialog showing OS archive target & build folders to prune
+      setArchivePreview(null);
       setArchiveTarget(project);
     },
     [store.projects, store.settings.defaultProjectDir, store.settings.userName, effectiveOs, updateProject, notify]
   );
 
+  // Tauri: fetch real archive stats (destination, pruned dirs, bytes)
+  // for the confirmation dialog — computed on the Rust side.
+  useEffect(() => {
+    setArchivePreview(null);
+    if (!isDesktopRuntime || !archiveTarget?.path) return;
+    let live = true;
+    previewArchiveProject(archiveTarget.path, archiveTarget.slug, store.settings.ignoredDirs)
+      .then((p) => {
+        if (live) setArchivePreview(p);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [isDesktopRuntime, archiveTarget?.id, archiveTarget?.path, store.settings.ignoredDirs]);
+
   const handleConfirmArchive = useCallback(() => {
     if (!archiveTarget) return;
+    if (isDesktopRuntime) {
+      const project = archiveTarget;
+      setArchiveTarget(null);
+      setArchivePreview(null);
+      void (async () => {
+        try {
+          notify('Archiving project', project.name, 'info');
+          const res = await archiveProject(
+            project.id,
+            project.path,
+            project.slug,
+            store.settings.ignoredDirs
+          );
+          let files = project.files;
+          try {
+            files = await scanProjectTree(res.destination, store.settings.ignoredDirs);
+          } catch {
+            // Keep the existing tree if the rescan fails.
+          }
+          if (activeProjectId === project.id) setActiveProjectId(null);
+          updateProject(project.id, (p) => ({
+            ...p,
+            status: 'Archived',
+            path: res.destination,
+            archivedFromPath: project.path,
+            archivedAt: new Date().toISOString(),
+            archivedPrunedDirs: res.prunedDirs,
+            archivedReclaimedBytes: res.reclaimedBytes,
+            files,
+          }));
+          logActivity({
+            projectId: project.id,
+            projectName: project.name,
+            category: 'project',
+            action: 'archived to',
+            target: res.destination,
+            detail:
+              res.prunedDirs.length > 0
+                ? `Removed ${res.prunedDirs.length} build folder(s) (${formatBytes(res.reclaimedBytes)}), kept .git`
+                : 'Kept .git history',
+          });
+          notify(
+            'Project archived',
+            res.prunedDirs.length > 0
+              ? `Moved to ${res.destination}. Cleaned ${res.prunedDirs.length} build folder(s) (${formatBytes(res.reclaimedBytes)}); .git kept.`
+              : `Moved to ${res.destination}. .git history preserved.`,
+            'success'
+          );
+        } catch (err) {
+          notify('Archive failed', fsErrorMessage(err), 'error');
+        }
+      })();
+      return;
+    }
     const project = archiveTarget;
     const destination = getArchivedProjectPath(project.slug, effectiveOs, store.settings.userName);
     const { pruned, removedDirs, reclaimedBytes } = pruneBuildArtifacts(
@@ -706,7 +950,7 @@ export default function App() {
         : `Moved to ${destination}. .git history preserved.`,
       'success'
     );
-  }, [archiveTarget, effectiveOs, store.settings.userName, store.settings.ignoredDirs, updateProject, activeProjectId, notify]);
+  }, [archiveTarget, isDesktopRuntime, effectiveOs, store.settings.userName, store.settings.ignoredDirs, updateProject, activeProjectId, notify]);
 
   const handleToggleTheme = useCallback(() => {
     setStore((prev) => ({
@@ -836,6 +1080,120 @@ export default function App() {
       detail,
     });
   };
+
+  // --- Real filesystem integration (Tauri) -------------------------------
+
+  const refreshProjectTree = useCallback(
+    async (projectId: string) => {
+      const proj = projectsRef.current.find((p) => p.id === projectId);
+      if (!proj?.path) return;
+      try {
+        const scanned = await scanProjectTree(proj.path, store.settings.ignoredDirs);
+        updateProject(projectId, (p) => ({
+          ...p,
+          files: mergeScannedFiles(p.files, scanned),
+          folderAvailable: true,
+        }));
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        updateProject(projectId, (p) => ({
+          ...p,
+          folderAvailable: code === 'not_found' ? false : p.folderAvailable,
+        }));
+      }
+    },
+    [store.settings.ignoredDirs, updateProject]
+  );
+
+  // Watch only the active project's root; unwatch when leaving it.
+  // Respects Settings → Files: external monitoring on/off + debounce.
+  useEffect(() => {
+    if (!isDesktopRuntime || !storeReady) return;
+    const proj = activeProjectRef.current;
+    if (!proj?.path) {
+      void unwatchProject().catch(() => {});
+      return;
+    }
+    // Always rescan on (re)entry so changes made while AVEN was closed
+    // or monitoring was off are picked up.
+    void refreshProjectTree(proj.id);
+    if (!store.settings.monitorExternalChanges) {
+      void unwatchProject().catch(() => {});
+      return;
+    }
+    void watchProject(proj.path, store.settings.ignoredDirs, store.settings.debounceMs).catch(() => {});
+    return () => {
+      void unwatchProject().catch(() => {});
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isDesktopRuntime,
+    storeReady,
+    activeProject?.id,
+    activeProject?.path,
+    store.settings.monitorExternalChanges,
+  ]);
+
+  // React to `aven://fs-changed`: rescan the tree, then reload content
+  // for changed files that were already open (loaded). Dirty editor
+  // buffers are untouched — the existing dirty flag surfaces conflicts.
+  const handleFsChanged = useCallback(
+    async (proj: Project, paths: string[]) => {
+      const loadedPaths = new Set<string>();
+      const collect = (nodes: FileNode[]) =>
+        nodes.forEach((n) => {
+          if (n.type === 'file' && n.content !== undefined && paths.includes(n.path)) {
+            loadedPaths.add(n.path);
+          }
+          if (n.children) collect(n.children);
+        });
+      collect(proj.files);
+
+      await refreshProjectTree(proj.id);
+
+      for (const rel of loadedPaths) {
+        try {
+          const content = await readProjectFile(proj.path, rel);
+          updateProject(proj.id, (p) => ({
+            ...p,
+            files: updateFileContent(p.files, rel, content),
+          }));
+        } catch {
+          // Deleted or unreadable — the rescan already reflects it.
+        }
+      }
+    },
+    [refreshProjectTree, updateProject]
+  );
+
+  useEffect(() => {
+    if (!isDesktopRuntime) return;
+    let unlisten: (() => void) | undefined;
+    void listen<FsChangedPayload>('aven://fs-changed', (e) => {
+      const proj = projectsRef.current.find((p) => p.path === e.payload.root);
+      if (proj) void handleFsChanged(proj, e.payload.paths);
+    })
+      .then((u) => {
+        unlisten = u;
+      })
+      .catch(() => {});
+    return () => unlisten?.();
+  }, [isDesktopRuntime, handleFsChanged]);
+
+  // Lazy-load a file's text content when opened in the editor (Tauri).
+  const handleLoadFileContent = useCallback(
+    (projectId: string, relPath: string): Promise<void> => {
+      const proj = projectsRef.current.find((p) => p.id === projectId);
+      if (!isDesktopRuntime || !proj?.path) return Promise.resolve();
+      return readProjectFile(proj.path, relPath).then((content) => {
+        updateProject(projectId, (p) => ({
+          ...p,
+          files: updateFileContent(p.files, relPath, content),
+        }));
+      });
+    },
+    [isDesktopRuntime, updateProject]
+  );
 
   const handleSetBackgroundImage = useCallback(
     async (file: File) => {
@@ -1087,7 +1445,26 @@ export default function App() {
               onUnregister={() => setUnregisterTarget(activeProject)}
               onDeleteFiles={() => setDeleteFilesTarget(activeProject)}
               onCopyPath={handleCopyText}
-              onCreateEntry={(parentPath, name, type) => {
+              onLoadFileContent={(path) => handleLoadFileContent(activeProject.id, path)}
+              onCreateEntry={async (parentPath, name, type) => {
+                if (isDesktopRuntime) {
+                  const rel = parentPath ? `${parentPath}/${name}` : name;
+                  try {
+                    await createProjectEntry(activeProject.path, rel, type);
+                    await refreshProjectTree(activeProject.id);
+                    logActivity({
+                      projectId: activeProject.id,
+                      projectName: activeProject.name,
+                      category: 'file',
+                      action: type === 'folder' ? 'created folder' : 'created',
+                      target: rel,
+                    });
+                    notify(type === 'folder' ? 'Folder created' : 'File created', rel, 'success');
+                  } catch (err) {
+                    notify('Could not create entry', fsErrorMessage(err), 'error');
+                  }
+                  return;
+                }
                 const path = parentPath ? `${parentPath}/${name}` : name;
                 const now = new Date().toISOString();
                 const node: FileNode =
@@ -1109,7 +1486,27 @@ export default function App() {
                   path
                 );
               }}
-              onSaveFile={(filePath, content) => {
+              onSaveFile={async (filePath, content) => {
+                if (isDesktopRuntime) {
+                  try {
+                    await writeProjectFile(activeProject.path, filePath, content);
+                    updateProject(activeProject.id, (p) => ({
+                      ...p,
+                      files: updateFileContent(p.files, filePath, content),
+                    }));
+                    logActivity({
+                      projectId: activeProject.id,
+                      projectName: activeProject.name,
+                      category: 'file',
+                      action: 'modified',
+                      target: filePath,
+                    });
+                    notify('File saved', filePath, 'success');
+                  } catch (err) {
+                    notify('Save failed', fsErrorMessage(err), 'error');
+                  }
+                  return;
+                }
                 mutateProjectFiles(
                   activeProject.id,
                   (files) => updateFileContent(files, filePath, content),
@@ -1118,7 +1515,23 @@ export default function App() {
                 );
                 notify('File saved', filePath, 'success');
               }}
-              onRenameEntry={(targetPath, newName) => {
+              onRenameEntry={async (targetPath, newName) => {
+                if (isDesktopRuntime) {
+                  try {
+                    await renameProjectEntry(activeProject.path, targetPath, newName);
+                    await refreshProjectTree(activeProject.id);
+                    logActivity({
+                      projectId: activeProject.id,
+                      projectName: activeProject.name,
+                      category: 'file',
+                      action: 'renamed',
+                      target: `${targetPath} → ${newName}`,
+                    });
+                  } catch (err) {
+                    notify('Rename failed', fsErrorMessage(err), 'error');
+                  }
+                  return;
+                }
                 mutateProjectFiles(
                   activeProject.id,
                   (files) => renameNode(files, targetPath, newName),
@@ -1126,7 +1539,23 @@ export default function App() {
                   `${targetPath} → ${newName}`
                 );
               }}
-              onDeleteEntry={(targetPath) => {
+              onDeleteEntry={async (targetPath) => {
+                if (isDesktopRuntime) {
+                  try {
+                    await deleteProjectEntry(activeProject.path, targetPath, true);
+                    await refreshProjectTree(activeProject.id);
+                    logActivity({
+                      projectId: activeProject.id,
+                      projectName: activeProject.name,
+                      category: 'file',
+                      action: 'deleted',
+                      target: targetPath,
+                    });
+                  } catch (err) {
+                    notify('Delete failed', fsErrorMessage(err), 'error');
+                  }
+                  return;
+                }
                 mutateProjectFiles(
                   activeProject.id,
                   (files) => deleteNode(files, targetPath),
@@ -1134,7 +1563,12 @@ export default function App() {
                   targetPath
                 );
               }}
-              onSimulateExternalEdit={() => {
+              onSimulateExternalEdit={async () => {
+                if (isDesktopRuntime) {
+                  await refreshProjectTree(activeProject.id);
+                  notify('File tree refreshed', 'Rescanned the project directory.', 'info');
+                  return;
+                }
                 if (!store.settings.monitorExternalChanges) {
                   notify('Monitoring disabled', 'Enable external monitoring in Settings → Files.', 'warning');
                   return;
@@ -1173,6 +1607,12 @@ export default function App() {
                 }
               }}
               onRevealInSystem={(relPath) => {
+                if (isDesktopRuntime) {
+                  void revealInFileManager(
+                    joinOsPath(activeProject.path, relPath, effectiveOs)
+                  ).catch((err) => notify('Reveal failed', fsErrorMessage(err), 'error'));
+                  return;
+                }
                 notify('Reveal in file manager', `${activeProject.path}/${relPath}`, 'info');
               }}
               onAddTask={(task: ProjectTask) => {
@@ -1494,6 +1934,7 @@ export default function App() {
         defaultProjectDir={store.settings.defaultProjectDir}
         effectiveOs={effectiveOs}
         userName={store.settings.userName}
+        ignoredDirs={store.settings.ignoredDirs}
         onClose={() => setShowImportModal(false)}
         onImport={handleImportProject}
       />
@@ -1534,6 +1975,7 @@ export default function App() {
         existingProjects={store.projects}
         defaultProjectDir={store.settings.defaultProjectDir}
         effectiveOs={effectiveOs}
+        ignoredDirs={store.settings.ignoredDirs}
         onClose={() => setGeneratingDraft(null)}
         onGenerated={handleProjectGenerated}
         onGenerationFailed={handleGenerationFailed}
@@ -1613,6 +2055,11 @@ export default function App() {
         onCancel={() => setDeleteFilesTarget(null)}
         onConfirm={() => {
           if (deleteFilesTarget) {
+            if (isDesktopRuntime) {
+              void deleteAbsolutePath(deleteFilesTarget.path).catch((err) =>
+                notify('Could not delete files', fsErrorMessage(err), 'error')
+              );
+            }
             setStore((prev) => ({
               ...prev,
               projects: prev.projects.filter((p) => p.id !== deleteFilesTarget.id),
@@ -1631,6 +2078,16 @@ export default function App() {
         title="Archive project?"
         description={(() => {
           if (!archiveTarget) return '';
+          if (isDesktopRuntime) {
+            if (!archivePreview) {
+              return `Calculating what will be pruned for "${archiveTarget.name}"…`;
+            }
+            const cleanNote =
+              archivePreview.prunedDirs.length > 0
+                ? ` Before moving, ${archivePreview.prunedDirs.length} build/dependency folder(s) (${formatBytes(archivePreview.totalBytes)}) will be removed.`
+                : ' Build folders such as node_modules, dist, build, .next, and target are stripped before moving.';
+            return `"${archiveTarget.name}" will move to ${archivePreview.destination}.${cleanNote} Your .git history stays intact so restoring brings everything back.`;
+          }
           const dest = getArchivedProjectPath(
             archiveTarget.slug,
             effectiveOs,

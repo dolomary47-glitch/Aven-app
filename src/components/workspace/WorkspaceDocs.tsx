@@ -1,16 +1,18 @@
-import { useMemo, useState } from 'react';
-import { BookOpen, FilePenLine } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpen, FilePenLine, Loader2 } from 'lucide-react';
 import { Project } from '../../types/aven';
 import { flattenFiles } from '../../services/storage';
 import { MarkdownView } from '../common/MarkdownView';
 import { FileExtBadge } from './FileTreeIcons';
 import { EmptyStateIllustration } from '../common/EmptyStateIllustration';
+import { isTauriRuntime } from '../../services/tauriBridge';
 
 interface WorkspaceDocsProps {
   project: Project;
   ignoredDirs: string[];
   onOpenInFiles: () => void;
   onSaveDoc?: (path: string, content: string) => void;
+  onLoadFileContent?: (path: string) => Promise<void>;
 }
 
 export function WorkspaceDocs({
@@ -18,6 +20,7 @@ export function WorkspaceDocs({
   ignoredDirs,
   onOpenInFiles,
   onSaveDoc,
+  onLoadFileContent,
 }: WorkspaceDocsProps) {
   const docFiles = useMemo(() => {
     return flattenFiles(project.files, ignoredDirs).filter((f) =>
@@ -30,6 +33,18 @@ export function WorkspaceDocs({
   );
 
   const activeDoc = docFiles.find((f) => f.path === selectedPath) ?? docFiles[0] ?? null;
+
+  // Tauri: markdown bodies are metadata-only until opened — lazy-load.
+  const loadingRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isTauriRuntime() || !onLoadFileContent || !activeDoc) return;
+    if (activeDoc.content !== undefined || loadingRef.current.has(activeDoc.path)) return;
+    loadingRef.current.add(activeDoc.path);
+    onLoadFileContent(activeDoc.path).finally(() => {
+      loadingRef.current.delete(activeDoc.path);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDoc?.path, activeDoc?.content]);
 
   const handleToggleChecklist = (lineIndex: number) => {
     if (!activeDoc || !onSaveDoc) return;
@@ -113,10 +128,17 @@ export function WorkspaceDocs({
               </button>
             </div>
             <div className="text-[15px] leading-[1.72]">
-              <MarkdownView
-                content={activeDoc.content ?? ''}
-                onToggleChecklist={onSaveDoc ? handleToggleChecklist : undefined}
-              />
+              {isTauriRuntime() && activeDoc.content === undefined ? (
+                <div className="flex items-center gap-2 py-6 text-xs text-[var(--text-muted)]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Loading {activeDoc.name}…
+                </div>
+              ) : (
+                <MarkdownView
+                  content={activeDoc.content ?? ''}
+                  onToggleChecklist={onSaveDoc ? handleToggleChecklist : undefined}
+                />
+              )}
             </div>
           </div>
         )}
