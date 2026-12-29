@@ -1,20 +1,111 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# AVEN — Personal Developer Workspace
 
-# Run and deploy your AI Studio app
+A local-first desktop workspace for managing your software projects — files,
+tasks, notes, drafts, terminal sessions, and Git — all in one calm, beautiful
+UI. AVEN runs as a **Tauri 2 + Rust** desktop app (Linux, macOS, Windows) with
+a React 19 + TypeScript + Vite frontend, and also works as a browser preview
+for UI development.
 
-This contains everything you need to run your app locally.
+![Version](https://img.shields.io/badge/version-1.0.0-lime) 
+![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-blue)
 
-View your app in AI Studio: https://ai.studio/apps/1915217a-8347-440c-939d-f7f62d2cf665
+## Features
 
-## Run Locally
+- **Library** — Home dashboard, Projects, Drafts, global Tasks, and Settings
+- **Project workspace** — Overview, Files, Code editor, Terminal, Tasks,
+  Notes, Docs, Activity feed, and Git view per project
+- **Draft → Generate pipeline** — author a project draft (YAML/markdown),
+  validate it, and materialize a real project on disk from 13 templates
+  (Next.js, React+Vite, Expo, Node, Python, Astro, Vue, Angular, Java,
+  Spring Boot, Quarkus, Express, empty)
+- **Real filesystem (desktop)** — Rust scans project directories, streams
+  file contents on demand, watches for external changes, and keeps `.aven/`
+  project metadata in sync
+- **Real Git (desktop)** — status, staging, diffs, commits, branches, and
+  history via libgit2 (`git2`), no `git` binary required
+- **Real terminal (desktop)** — native PTY sessions with your shell
+  (zsh / bash / fish / pwsh), cwd tracking, and scrollback
+- **Encrypted workspace archives** — export/import the whole workspace as a
+  PIN-protected `.aven` archive (PBKDF2 + AES-256-GCM)
+- **Notes with media** — rich notes supporting images and video, stored
+  locally
+- **Appearance** — Light/Dark/System themes, curated blurred wallpapers or
+  your own background image with adjustable blur, launch reveal animation
+- **Editor integration** — detects installed editors (VS Code, Cursor, etc.)
+  per OS and opens files/projects in them
+- **Updates** — Tauri updater plugin ready for release endpoints
 
-**Prerequisites:**  Node.js
+## Tech stack
 
+| Layer    | Technology |
+| -------- | ---------- |
+| Frontend | React 19, TypeScript, Vite 8, Tailwind CSS 4, Video.js 8 |
+| Desktop  | Tauri 2.13, Rust (stable) |
+| Storage  | SQLite (`rusqlite`) for metadata; filesystem for projects & media |
+| Git      | `git2` (libgit2) |
+| Terminal | `portable-pty` |
+| Plugins  | `tauri-plugin-updater`, `tauri-plugin-single-instance`, `tauri-plugin-window-state` |
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Project layout
+
+```
+src/                  React frontend
+  services/           Storage, platform, archive, media, generation engine,
+                      Tauri bridge (isTauriRuntime / invokeAven adapters)
+  components/         library views, workspace panels, modals, common UI
+  data/               seed data, templates, editors, wallpapers
+src-tauri/            Rust backend
+  src/commands/       Tauri command domains: window, store, fs, git,
+                      terminal, archive, media, editors, backup
+  src/error.rs        Unified AvenError → { code, message }
+  src/platform.rs     Per-OS data dirs (~/.local/aven, ~/Library/…,
+                      %LOCALAPPDATA%\AVEN)
+docs/superpowers/     Design spec + implementation plans
+```
+
+## Development
+
+Prerequisites: Node.js 20+, Rust stable (1.85+), and on Linux the
+WebKitGTK 4.1 / GTK dev packages.
+
+```bash
+npm install          # frontend deps
+npm run dev          # browser preview on http://localhost:3000
+npm run lint         # tsc --noEmit
+npm run build        # production build → dist/
+```
+
+### Desktop app
+
+```bash
+npx tauri dev        # dev mode: Vite HMR + native window
+npx tauri build      # production bundle (AppImage/deb, .app/dmg, msi/nsis)
+```
+
+The first `cargo` build downloads and compiles the Rust dependency tree —
+subsequent builds are fast.
+
+## Desktop data locations
+
+| OS      | Path                                             |
+| ------- | ------------------------------------------------ |
+| Linux   | `~/.local/aven`                                  |
+| macOS   | `~/Library/Application Support/AVEN`             |
+| Windows | `%LOCALAPPDATA%\AVEN`                            |
+
+Contains `aven.db` (SQLite), `media/`, `archive/`, and `backups/`. Your actual
+projects live wherever you choose (default `~/Projects`).
+
+## Roadmap status
+
+- [x] Phase 0 — Tauri 2 scaffold, `AvenError`, `AppState`, OS dirs,
+      capabilities, `tauriBridge` adapter
+- [x] Phase 1 — Frameless window, rounded corners, window-state
+      persistence, single-instance, DPI-aware chrome events
+- [ ] Phase 2 — Real filesystem commands + file watcher
+- [ ] Phase 3 — Real Git via `git2`
+- [ ] Phase 4 — Real PTY terminal
+- [ ] Phase 5 — Archive/media/system services
+- [ ] Phase 6 — Hardening & cross-platform packaging
+
+Design doc: `docs/superpowers/specs/2026-12-29-aven-tauri-design.md`
