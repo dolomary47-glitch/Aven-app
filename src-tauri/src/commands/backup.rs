@@ -1,15 +1,15 @@
-//! Encrypted `Workspace.aven` export/import — byte-for-byte compatible
+//! Encrypted `Workspace.veyn` export/import — byte-for-byte compatible
 //! with `src/services/avenArchive.ts`:
 //!
 //! ```text
-//! [0..5]   magic "AVEN\x01\x01"
+//! [0..5]   magic "VEYN\x01\x01"
 //! [6]      flags (bit0 = gzip)
 //! [7..22]  16-byte PBKDF2 salt
 //! [23..34] 12-byte AES-GCM nonce
 //! [35..]   AES-256-GCM ciphertext + 16-byte auth tag
 //! ```
 //!
-//! Key = PBKDF2-HMAC-SHA256(password = "aven-ws-v1:{pin}", salt,
+//! Key = PBKDF2-HMAC-SHA256(password = "veyn-ws-v1:{pin}", salt,
 //! 150_000 iterations, 32 bytes). Archives produced here decrypt in the
 //! browser path and vice versa.
 
@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use tauri::{Emitter, State};
 use zeroize::Zeroizing;
 
-const MAGIC: [u8; 6] = [0x41, 0x56, 0x45, 0x4e, 0x01, 0x01]; // "AVEN\x01\x01"
+const MAGIC: [u8; 6] = [0x56, 0x45, 0x59, 0x4e, 0x01, 0x01]; // "VEYN\x01\x01"
 const HEADER_LEN: usize = 6 + 1 + 16 + 12; // 35
 const PBKDF2_ITERATIONS: u32 = 150_000;
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
@@ -43,7 +43,7 @@ const PROGRESS_EVENT: &str = "aven://backup-progress";
 
 fn derive_key(pin: &str, salt: &[u8]) -> Zeroizing<[u8; 32]> {
     // The password embeds the PIN — keep every intermediate zeroized.
-    let password = Zeroizing::new(format!("aven-ws-v1:{pin}"));
+    let password = Zeroizing::new(format!("veyn-ws-v1:{pin}"));
     let mut key = Zeroizing::new([0u8; 32]);
     pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, PBKDF2_ITERATIONS, key.as_mut());
     key
@@ -61,7 +61,7 @@ fn gzip_decompress(data: &[u8]) -> Result<Vec<u8>, AvenError> {
     Ok(out)
 }
 
-/// Build the full `.aven` file bytes for `pin` + plaintext JSON payload.
+/// Build the full `.veyn` file bytes for `pin` + plaintext JSON payload.
 fn seal_archive(pin: &str, json_bytes: &[u8]) -> Result<Vec<u8>, AvenError> {
     let packed = gzip_compress(json_bytes)?;
     let mut salt = [0u8; 16];
@@ -85,17 +85,17 @@ fn seal_archive(pin: &str, json_bytes: &[u8]) -> Result<Vec<u8>, AvenError> {
     Ok(envelope)
 }
 
-/// Validate + decrypt a `.aven` file into its JSON payload bytes.
+/// Validate + decrypt a `.veyn` file into its JSON payload bytes.
 /// Wrong PIN → `InvalidPin`; everything else structural → `InvalidArchive`.
 fn open_archive(bytes: &[u8], pin: &str) -> Result<Vec<u8>, AvenError> {
     if bytes.len() < HEADER_LEN + 16 {
         return Err(AvenError::InvalidArchive(
-            "file is too small to be an AVEN archive".into(),
+            "file is too small to be a Veyn archive".into(),
         ));
     }
     if bytes[..MAGIC.len()] != MAGIC {
         return Err(AvenError::InvalidArchive(
-            "missing AVEN archive magic header".into(),
+            "missing Veyn archive magic header".into(),
         ));
     }
     let flags = bytes[MAGIC.len()];
@@ -281,7 +281,7 @@ fn build_payload(db: &Db, media_dir: &Path) -> Result<(Value, PayloadStats), Ave
     // Format-parity field: background image embedded as base64 (the JS
     // importer reads this; our importer reads `media` instead).
     let mut payload_map = Map::new();
-    payload_map.insert("format".into(), json!("aven-workspace-archive"));
+    payload_map.insert("format".into(), json!("veyn-workspace-archive"));
     payload_map.insert("version".into(), json!(1));
     payload_map.insert(
         "exportedAt".into(),
@@ -351,14 +351,14 @@ pub async fn export_workspace_archive(
         // Pick the destination first so a cancelled dialog doesn't burn
         // PBKDF2 + gzip time.
         let dest = tinyfiledialogs::save_file_dialog(
-            "Export AVEN workspace",
-            "Workspace.aven",
+            "Export Veyn workspace",
+            "Workspace.veyn",
         );
         let Some(mut dest) = dest else {
             return Ok(json!({ "cancelled": true }));
         };
-        if !dest.to_lowercase().ends_with(".aven") {
-            dest.push_str(".aven");
+        if !dest.to_lowercase().ends_with(".veyn") {
+            dest.push_str(".veyn");
         }
 
         emit_progress(&app, "packing", None);
@@ -380,7 +380,7 @@ pub async fn export_workspace_archive(
             "fileName": Path::new(&dest)
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Workspace.aven".into()),
+                .unwrap_or_else(|| "Workspace.veyn".into()),
             "removedDirsCount": stats.removed_dirs.len(),
             "reclaimedBytes": stats.reclaimed_bytes,
             "mediaCount": stats.media_count,
@@ -425,7 +425,7 @@ pub async fn import_workspace_archive(
         let payload: Value = serde_json::from_slice(&json_bytes).map_err(|_| {
             AvenError::InvalidArchive("archive contents appear corrupted".into())
         })?;
-        if payload.get("format").and_then(Value::as_str) != Some("aven-workspace-archive")
+        if payload.get("format").and_then(Value::as_str) != Some("veyn-workspace-archive")
             || payload.get("state").is_none()
             || payload
                 .get("state")
@@ -551,15 +551,15 @@ mod tests {
 
     #[test]
     fn seal_open_roundtrip_valid_pin() {
-        let payload = json!({"format":"aven-workspace-archive","version":1,"state":{"projects":[]}});
+        let payload = json!({"format":"veyn-workspace-archive","version":1,"state":{"projects":[]}});
         let bytes = seal_archive("1234", payload.to_string().as_bytes()).unwrap();
         // Envelope layout checks.
-        assert_eq!(&bytes[..6], b"AVEN\x01\x01");
+        assert_eq!(&bytes[..6], b"VEYN\x01\x01");
         assert_eq!(bytes[6], 1);
         assert!(bytes.len() > HEADER_LEN);
         let opened = open_archive(&bytes, "1234").unwrap();
         let back: Value = serde_json::from_slice(&opened).unwrap();
-        assert_eq!(back["format"], json!("aven-workspace-archive"));
+        assert_eq!(back["format"], json!("veyn-workspace-archive"));
     }
 
     #[test]
@@ -623,7 +623,7 @@ mod tests {
         let envelope = seal_archive("4321", &serde_json::to_vec(&payload).unwrap()).unwrap();
         let json_bytes = open_archive(&envelope, "4321").unwrap();
         let back: Value = serde_json::from_slice(&json_bytes).unwrap();
-        assert_eq!(back["format"], json!("aven-workspace-archive"));
+        assert_eq!(back["format"], json!("veyn-workspace-archive"));
         // State survives the round trip.
         let loaded_projects = back["state"]["projects"].as_array().unwrap().len();
         assert_eq!(loaded_projects, 1);

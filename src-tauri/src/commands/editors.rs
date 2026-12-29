@@ -380,7 +380,7 @@ fn plan_terminal_launch(
     {
         // Prefer Windows Terminal (`wt`), fall back to `cmd /c start`.
         if let Some(wt) = find_on_path("wt") {
-            // wt new-tab --title AVEN cmd /k "<exe>" "<args>"
+            // wt new-tab --title Veyn cmd /k "<exe>" "<args>"
             let mut inner = format!("\"{}\"", exe.replace('"', ""));
             for a in args {
                 inner.push_str(&format!(" \"{}\"", a.replace('"', "")));
@@ -389,7 +389,7 @@ fn plan_terminal_launch(
                 OsString::from(wt),
                 "new-tab".into(),
                 "--title".into(),
-                "AVEN".into(),
+                "Veyn".into(),
                 "cmd".into(),
                 "/k".into(),
                 OsString::from(inner),

@@ -21,7 +21,7 @@ export function UpdateBanner({ update, installing, onInstall, onDismiss }: Updat
           </span>
           <div className="min-w-0">
             <div className="text-xs font-semibold text-[var(--text-primary)]">
-              AVEN {update.version} available
+              Veyn {update.version} available
             </div>
             <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
               {update.body

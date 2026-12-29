@@ -38,7 +38,7 @@ function createInitialGitState(initialMessage: string): GitState {
       {
         hash: Math.random().toString(16).slice(2, 9),
         message: initialMessage,
-        author: 'AVEN',
+        author: 'Veyn',
         createdAt: new Date().toISOString(),
         filesChanged: 0,
       },
@@ -151,7 +151,7 @@ export function checkDestinationConflict(
   if (match) {
     return {
       hasConflict: true,
-      reason: `A registered AVEN project ("${match.name}") already uses this path.`,
+      reason: `A registered Veyn project ("${match.name}") already uses this path.`,
       conflictingProjectName: match.name,
     };
   }
@@ -181,7 +181,7 @@ export function detectEnvironmentHints(): EnvironmentHint {
     runtime: 'browser_preview',
     canWriteDiskDirectly: false,
     summary: 'Browser preview mode (local-first virtual workspace).',
-    note: 'Projects are created immediately in AVEN with full template files, `.aven/` metadata, docs, tasks, and notes. Native disk writes and external CLI installs run when connected to the Tauri 2 desktop runtime.',
+    note: 'Projects are created immediately in Veyn with full template files, `.veyn/` metadata, docs, tasks, and notes. Native disk writes and external CLI installs run when connected to the Tauri 2 desktop runtime.',
   };
 }
 
@@ -330,13 +330,13 @@ function serializeNoteMarkdown(note: ProjectNote): string {
 }
 
 function hasAvenFolder(files: FileNode[]): boolean {
-  return files.some((n) => n.type === 'folder' && n.name === '.aven');
+  return files.some((n) => n.type === 'folder' && (n.name === '.veyn' || n.name === '.aven'));
 }
 
 /**
- * Keeps `.aven/metadata.json`, `.aven/tasks.json`, and `.aven/notes/*.md` synced
- * for projects managed by AVEN (created from a draft or containing `.aven/`).
- * Never overwrites `.aven/project-draft.md`, `.aven/generation-manifest.json`, or `.gitignore`.
+ * Keeps `.veyn/metadata.json`, `.veyn/tasks.json`, and `.veyn/notes/*.md` synced
+ * for projects managed by Veyn (created from a draft or containing `.veyn/`).
+ * Never overwrites `.veyn/project-draft.md`, `.veyn/generation-manifest.json`, or `.gitignore`.
  */
 export function syncAvenDirectory(project: Project): FileNode[] {
   if (!project.originDraftId && !hasAvenFolder(project.files)) {
@@ -344,22 +344,22 @@ export function syncAvenDirectory(project: Project): FileNode[] {
   }
   const now = new Date().toISOString();
   let files = project.files;
-  files = upsertFileInTree(files, '.aven/metadata.json', serializeMetadataJson(project), now);
-  files = upsertFileInTree(files, '.aven/tasks.json', serializeTasksJson(project.tasks), now);
+  files = upsertFileInTree(files, '.veyn/metadata.json', serializeMetadataJson(project), now);
+  files = upsertFileInTree(files, '.veyn/tasks.json', serializeTasksJson(project.tasks), now);
 
-  // Replace .aven/notes contents cleanly so deleted notes don't linger
+  // Replace .veyn/notes contents cleanly so deleted notes don't linger
   const syncNotesFolder = (nodes: FileNode[]): FileNode[] =>
     nodes.map((node) => {
-      if (node.type === 'folder' && node.path === '.aven') {
+      if (node.type === 'folder' && node.path === '.veyn') {
         const noteNodes = project.notes.map((n, idx) =>
-          makeFileNode(`.aven/notes/${noteToFilename(n, idx)}`, serializeNoteMarkdown(n), now)
+          makeFileNode(`.veyn/notes/${noteToFilename(n, idx)}`, serializeNoteMarkdown(n), now)
         );
         const others = (node.children ?? []).filter(
           (c) => !(c.type === 'folder' && c.name === 'notes')
         );
         const nextChildren = [
           ...others,
-          makeFolderNode('.aven/notes', noteNodes, now),
+          makeFolderNode('.veyn/notes', noteNodes, now),
         ];
         return {
           ...node,
@@ -416,11 +416,11 @@ export function previewGeneration(
   );
 
   const avenFiles = [
-    '.aven/project-draft.md',
-    '.aven/metadata.json',
-    '.aven/tasks.json',
-    '.aven/generation-manifest.json',
-    ...draft.data.notes.map((n, idx) => `.aven/notes/${noteToFilename(n, idx)}`),
+    '.veyn/project-draft.md',
+    '.veyn/metadata.json',
+    '.veyn/tasks.json',
+    '.veyn/generation-manifest.json',
+    ...draft.data.notes.map((n, idx) => `.veyn/notes/${noteToFilename(n, idx)}`),
   ];
 
   const docFiles = ['README.md', 'ARCHITECTURE.md'];
@@ -588,10 +588,10 @@ export async function runProjectGeneration(
     const projectTasks = draftTasksToProjectTasks(draft.data.tasks);
     const projectNotes = draftNotesToProjectNotes(draft.data.notes);
 
-    // 6. Build project object & .aven metadata directory
-    await stageTick('metadata', 'Writing .aven/ workspace metadata', 82, 'project-draft.md, metadata.json, tasks.json, notes/', onProgress, signal);
+    // 6. Build project object & .veyn metadata directory
+    await stageTick('metadata', 'Writing .veyn/ workspace metadata', 82, 'project-draft.md, metadata.json, tasks.json, notes/', onProgress, signal);
     const draftMarkdown = serializeProjectDraft(draft.data);
-    files = upsertFileInTree(files, '.aven/project-draft.md', draftMarkdown, now);
+    files = upsertFileInTree(files, '.veyn/project-draft.md', draftMarkdown, now);
 
     const project: Project = {
       id: projectId,
@@ -612,15 +612,15 @@ export async function runProjectGeneration(
       files,
       tasks: projectTasks,
       notes: projectNotes,
-      git: createInitialGitState(`Initial AVEN scaffold (${tpl.name})`),
+      git: createInitialGitState(`Initial Veyn scaffold (${tpl.name})`),
       originDraftId: draft.id,
     };
 
     project.files = syncAvenDirectory(project);
 
     // 7. Write generation manifest
-    await stageTick('registering', 'Recording generation manifest', 92, '.aven/generation-manifest.json', onProgress, signal);
-    const plannedList = [...flattenFilePaths(project.files), '.aven/generation-manifest.json'];
+    await stageTick('registering', 'Recording generation manifest', 92, '.veyn/generation-manifest.json', onProgress, signal);
+    const plannedList = [...flattenFilePaths(project.files), '.veyn/generation-manifest.json'];
     const manifest: GenerationManifest = {
       draftId: draft.id,
       draftSchemaVersion: DRAFT_SCHEMA_VERSION,
@@ -636,7 +636,7 @@ export async function runProjectGeneration(
     project.avenManifest = manifest;
     project.files = upsertFileInTree(
       project.files,
-      '.aven/generation-manifest.json',
+      '.veyn/generation-manifest.json',
       JSON.stringify(manifest, null, 2) + '\n',
       now
     );
@@ -650,7 +650,7 @@ export async function runProjectGeneration(
     // 8. Finalize — in the desktop runtime the file tree is materialized
     // on disk first, then re-scanned so `project.files` is metadata-only
     // (contents lazy-load via `read_file_text`).
-    await stageTick('finalizing', 'Project registered in AVEN', 100, project.name, onProgress, signal);
+    await stageTick('finalizing', 'Project registered in Veyn', 100, project.name, onProgress, signal);
     if (isTauriRuntime()) {
       try {
         await scaffoldProject(pathCheck.normalizedPath, flattenFileMap(project.files));

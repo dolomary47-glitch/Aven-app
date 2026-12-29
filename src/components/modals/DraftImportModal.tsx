@@ -100,7 +100,7 @@ export function DraftImportModal({ open, onClose, onImport }: DraftImportModalPr
             rows={7}
             value={rawText}
             onChange={(e) => setRawText(e.target.value)}
-            placeholder={`---\nformat: aven-project-draft\nschema_version: 1\nproject:\n  name: "My App"\n  type: web_app\n  color: cobalt\n  template: react_vite\n---`}
+            placeholder={`---\nformat: veyn-project-draft\nschema_version: 1\nproject:\n  name: "My App"\n  type: web_app\n  color: cobalt\n  template: react_vite\n---`}
             className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2.5 text-xs font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
           />
 

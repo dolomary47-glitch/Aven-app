@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 
-/// Resolved AVEN directory layout. All paths are absolute and validated
+/// Resolved Veyn directory layout. All paths are absolute and validated
 /// once at startup so commands never re-derive OS conventions.
 #[derive(Debug)]
 #[allow(dead_code)] // fields are consumed by command domains in later phases

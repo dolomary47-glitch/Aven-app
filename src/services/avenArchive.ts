@@ -3,12 +3,12 @@ import { getNoteMediaBlob } from './noteMedia';
 import { pruneBuildArtifacts } from './platform';
 
 // Binary envelope layout:
-// [0..5]   Magic header: "AVEN\x01\x01"
+// [0..5]   Magic header: "VEYN\x01\x01"
 // [6]      Flags: bit 0 (1) = gzip compressed payload
 // [7..22]  PBKDF2 salt (16 random bytes)
 // [23..34] AES-GCM IV (12 random bytes)
 // [35..]   AES-GCM-256 ciphertext + authentication tag
-const MAGIC = new Uint8Array([0x41, 0x56, 0x45, 0x4e, 0x01, 0x01]);
+const MAGIC = new Uint8Array([0x56, 0x45, 0x59, 0x4e, 0x01, 0x01]);
 const HEADER_LEN = MAGIC.length + 1 + 16 + 12; // 35 bytes
 const PBKDF2_ITERATIONS = 150_000;
 
@@ -33,7 +33,7 @@ interface EmbeddedBackground {
 }
 
 interface AvenArchivePayload {
-  format: 'aven-workspace-archive';
+  format: 'veyn-workspace-archive';
   version: 1;
   exportedAt: string;
   excludedDirs: string[];
@@ -93,7 +93,7 @@ async function compressGzip(data: Uint8Array): Promise<{ bytes: Uint8Array; comp
 async function decompressGzip(data: Uint8Array, compressed: boolean): Promise<Uint8Array> {
   if (!compressed) return data;
   if (typeof DecompressionStream === 'undefined') {
-    throw new InvalidAvenArchiveError('This environment cannot decompress gzip .aven archives.');
+    throw new InvalidAvenArchiveError('This environment cannot decompress gzip .veyn archives.');
   }
   const ds = new DecompressionStream('gzip');
   const writer = ds.writable.getWriter();
@@ -107,7 +107,7 @@ async function deriveAesKey(pin: string, salt: Uint8Array): Promise<CryptoKey> {
   const encoder = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
-    encoder.encode(`aven-ws-v1:${pin}`),
+    encoder.encode(`veyn-ws-v1:${pin}`),
     'PBKDF2',
     false,
     ['deriveKey']
@@ -179,7 +179,7 @@ export async function exportWorkspaceArchive(
   }
 
   const payload: AvenArchivePayload = {
-    format: 'aven-workspace-archive',
+    format: 'veyn-workspace-archive',
     version: 1,
     exportedAt: new Date().toISOString(),
     excludedDirs: allRemovedDirs,
@@ -214,7 +214,7 @@ export async function exportWorkspaceArchive(
 
   return {
     blob: new Blob([envelope], { type: 'application/octet-stream' }),
-    fileName: 'Workspace.aven',
+    fileName: 'Workspace.veyn',
     removedDirsCount: allRemovedDirs.length,
     reclaimedBytes: totalReclaimed,
   };
@@ -228,7 +228,7 @@ export async function decryptWorkspaceArchive(
     throw new InvalidPinError('Enter the 4-digit numeric code.');
   }
   if (!hasAvenMagic(buffer)) {
-    throw new InvalidAvenArchiveError('This file is not a valid AVEN workspace archive (.aven).');
+    throw new InvalidAvenArchiveError('This file is not a valid Veyn workspace archive (.veyn).');
   }
 
   const view = new Uint8Array(buffer);
@@ -261,7 +261,7 @@ export async function decryptWorkspaceArchive(
   }
 
   if (
-    payload.format !== 'aven-workspace-archive' ||
+    payload.format !== 'veyn-workspace-archive' ||
     !payload.state ||
     !Array.isArray(payload.state.projects) ||
     !payload.state.settings

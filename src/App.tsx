@@ -472,9 +472,9 @@ export default function App() {
     return () => mq.removeEventListener('change', handleResize);
   }, []);
 
-  // Debounced writer that mirrors `.aven/` metadata files to disk for
-  // AVEN-managed projects (draft-generated or projects that already have
-  // a `.aven` folder). Hash-gated so unrelated project updates don't
+  // Debounced writer that mirrors `.veyn/` metadata files to disk for
+  // Veyn-managed projects (draft-generated or projects that already have
+  // a `.veyn`/`.aven` folder). Hash-gated so unrelated project updates don't
   // rewrite files, which also prevents watcher echo loops.
   const avenSyncTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const avenSyncHashes = useRef(new Map<string, string>());
@@ -484,13 +484,19 @@ export default function App() {
       if (!isDesktopRuntime || !project.path) return;
       const managed =
         Boolean(project.originDraftId) ||
-        project.files.some((n) => n.type === 'folder' && n.name === '.aven');
+        project.files.some(
+          (n) => n.type === 'folder' && (n.name === '.veyn' || n.name === '.aven')
+        );
       if (!managed) return;
 
       const payload: { path: string; content: string }[] = [];
       const walk = (nodes: FileNode[]) =>
         nodes.forEach((n) => {
-          if (n.type === 'file' && n.path.startsWith('.aven/') && typeof n.content === 'string') {
+          if (
+            n.type === 'file' &&
+            (n.path.startsWith('.veyn/') || n.path.startsWith('.aven/')) &&
+            typeof n.content === 'string'
+          ) {
             payload.push({ path: n.path, content: n.content });
           }
           if (n.children) walk(n.children);
@@ -512,8 +518,10 @@ export default function App() {
           avenSyncTimers.current.delete(pid);
           void (async () => {
             try {
-              // `.aven/notes/` is fully AVEN-managed: clear it so deleted
-              // notes don't linger, then rewrite the current set.
+              // `.veyn/notes/` (and legacy `.aven/notes/`) is fully
+              // Veyn-managed: clear it so deleted notes don't linger,
+              // then rewrite the current set.
+              await deleteProjectEntry(root, '.veyn/notes', false).catch(() => {});
               await deleteProjectEntry(root, '.aven/notes', false).catch(() => {});
               for (const f of files) {
                 await writeProjectFile(root, f.path, f.content);
@@ -535,7 +543,7 @@ export default function App() {
       projects: prev.projects.map((p) => {
         if (p.id !== projectId) return p;
         const next = updater(p);
-        // Keep .aven metadata/tasks/notes synchronized for AVEN-managed projects
+        // Keep .veyn metadata/tasks/notes synchronized for Veyn-managed projects
         const syncedFiles = syncAvenDirectory(next);
         const withFiles = syncedFiles === next.files ? next : { ...next, files: syncedFiles };
         scheduleAvenDiskSync(withFiles);
@@ -666,7 +674,7 @@ export default function App() {
         action: 'generated from draft',
         target: project.path,
       });
-      notify('Project generated', `${project.name} registered with .aven/ metadata`, 'success');
+      notify('Project generated', `${project.name} registered with .veyn/ metadata`, 'success');
     },
     [logActivity, notify]
   );
@@ -760,7 +768,7 @@ export default function App() {
         action: 'imported folder',
         target: project.path,
       });
-      notify('Folder imported', `${project.name} registered in AVEN`, 'success');
+      notify('Folder imported', `${project.name} registered in Veyn`, 'success');
       setActiveProjectId(project.id);
       setWorkspaceTab('overview');
     },
@@ -1226,7 +1234,7 @@ export default function App() {
       void unwatchProject().catch(() => {});
       return;
     }
-    // Always rescan on (re)entry so changes made while AVEN was closed
+    // Always rescan on (re)entry so changes made while Veyn was closed
     // or monitoring was off are picked up.
     void refreshProjectTree(proj.id);
     if (!store.settings.monitorExternalChanges) {
@@ -1386,7 +1394,7 @@ export default function App() {
         if (previousId) {
           deleteNoteMedia(previousId).catch(() => {});
         }
-        notify('Background updated', 'Applied blurred cover backdrop across AVEN.', 'success');
+        notify('Background updated', 'Applied blurred cover backdrop across Veyn.', 'success');
       } catch (err) {
         notify('Could not set background', fsErrorMessage(err), 'error');
       }
@@ -1408,7 +1416,7 @@ export default function App() {
       if (previousId) {
         deleteNoteMedia(previousId).catch(() => {});
       }
-      notify('Background updated', 'Applied curated wallpaper across AVEN.', 'success');
+      notify('Background updated', 'Applied curated wallpaper across Veyn.', 'success');
     },
     [store.settings.backgroundImageId, store.settings.backgroundBlur, handleUpdateSettings, notify]
   );
@@ -1428,7 +1436,7 @@ export default function App() {
     setInstallingUpdate(true);
     try {
       await installAppUpdate(availableUpdate);
-      notify('Update installed', `AVEN ${availableUpdate.version} is ready to restart.`, 'success');
+      notify('Update installed', `Veyn ${availableUpdate.version} is ready to restart.`, 'success');
       setAvailableUpdate(null);
       setUpdateBannerDismissed(true);
     } catch (err) {
@@ -1457,7 +1465,7 @@ export default function App() {
         setPinError(null);
         setPinModal({
           mode: 'import',
-          fileName: path.split('/').pop() ?? 'Workspace.aven',
+          fileName: path.split('/').pop() ?? 'Workspace.veyn',
           filePath: path,
         });
         return;
@@ -1468,7 +1476,7 @@ export default function App() {
         if (!hasAvenMagic(buffer)) {
           notify(
             'Invalid archive',
-            'Please select a valid PIN-protected AVEN archive (.aven).',
+            'Please select a valid PIN-protected Veyn archive (.veyn).',
             'error'
           );
           return;
@@ -1497,7 +1505,7 @@ export default function App() {
             }
             setPinModal(null);
             notify(
-              'Workspace.aven exported',
+              'Workspace.veyn exported',
               result.removedDirsCount > 0
                 ? `Encrypted with your 4-digit code. Excluded ${result.removedDirsCount} build folder(s) (${formatBytes(result.reclaimedBytes)}); kept .git.`
                 : 'Compressed and encrypted with your 4-digit code.',
@@ -1509,7 +1517,7 @@ export default function App() {
           triggerBlobDownload(result.blob, result.fileName);
           setPinModal(null);
           notify(
-            'Workspace.aven exported',
+            'Workspace.veyn exported',
             result.removedDirsCount > 0
               ? `Encrypted with your 4-digit code. Excluded ${result.removedDirsCount} build folder(s) (${formatBytes(result.reclaimedBytes)}); kept .git.`
               : 'Compressed and encrypted with your 4-digit code.',
@@ -2316,12 +2324,12 @@ export default function App() {
         }}
       />
 
-      {/* Remove from AVEN (non-destructive) */}
+      {/* Remove from Veyn (non-destructive) */}
       <ConfirmDialog
         open={Boolean(unregisterTarget)}
-        title="Remove project from AVEN?"
+        title="Remove project from Veyn?"
         description={`"${unregisterTarget?.name ?? ''}" will be unregistered from your library. Its actual folder at ${unregisterTarget?.path ?? ''} will NOT be deleted.`}
-        confirmLabel="Remove from AVEN"
+        confirmLabel="Remove from Veyn"
         onCancel={() => setUnregisterTarget(null)}
         onConfirm={() => {
           if (unregisterTarget) {
@@ -2330,7 +2338,7 @@ export default function App() {
               projects: prev.projects.filter((p) => p.id !== unregisterTarget.id),
             }));
             if (activeProjectId === unregisterTarget.id) setActiveProjectId(null);
-            notify('Removed from AVEN', `${unregisterTarget.name} folder kept on disk`);
+            notify('Removed from Veyn', `${unregisterTarget.name} folder kept on disk`);
           }
           setUnregisterTarget(null);
         }}

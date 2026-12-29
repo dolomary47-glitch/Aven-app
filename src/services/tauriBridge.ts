@@ -31,7 +31,7 @@ export function isTauriRuntime(): boolean {
 }
 
 /**
- * Typed wrapper around Tauri `invoke` for AVEN commands.
+ * Typed wrapper around Tauri `invoke` for Veyn commands.
  * Throws a clear error when called outside the desktop runtime so callers
  * can fall back to browser-preview behavior.
  */
@@ -41,7 +41,7 @@ export async function invokeAven<T>(
 ): Promise<T> {
   if (!isTauriRuntime()) {
     throw new Error(
-      `AVEN command "${cmd}" requires the Tauri desktop runtime.`
+      `Veyn command "${cmd}" requires the Tauri desktop runtime.`
     );
   }
   return invoke<T>(cmd, args);

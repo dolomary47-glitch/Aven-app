@@ -243,7 +243,7 @@ export interface DraftDocuments {
 }
 
 export interface ProjectDraftData {
-  format: 'aven-project-draft';
+  format: 'veyn-project-draft' | 'aven-project-draft';
   schema_version: number;
   project: {
     name: string;

@@ -111,7 +111,7 @@ const ORBITAL_PATCHES: OrbitalPatchConfig[] = [
   },
 ];
 
-const WORDMARK_LETTERS = ['A', 'V', 'E', 'N'];
+const WORDMARK_LETTERS = ['V', 'E', 'Y', 'N'];
 
 export function LaunchReveal({ onRevealStart, onComplete }: LaunchRevealProps) {
   const [elapsed, setElapsed] = useState(0);
@@ -250,7 +250,7 @@ export function LaunchReveal({ onRevealStart, onComplete }: LaunchRevealProps) {
   return (
     <div
       role="status"
-      aria-label="Launching AVEN"
+      aria-label="Launching Veyn"
       className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-canvas)] select-none overflow-hidden"
       style={{
         opacity: skipping ? 0 : 1 - exitT,

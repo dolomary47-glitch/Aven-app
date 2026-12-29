@@ -1,8 +1,8 @@
-# AVEN — Personal Developer Workspace
+# Veyn — Personal Developer Workspace
 
 A local-first desktop workspace for managing your software projects — files,
 tasks, notes, drafts, terminal sessions, and Git — all in one calm, beautiful
-UI. AVEN runs as a **Tauri 2 + Rust** desktop app (Linux, macOS, Windows) with
+UI. Veyn runs as a **Tauri 2 + Rust** desktop app (Linux, macOS, Windows) with
 a React 19 + TypeScript + Vite frontend, and also works as a browser preview
 for UI development.
 
@@ -19,7 +19,7 @@ for UI development.
   (Next.js, React+Vite, Expo, Node, Python, Astro, Vue, Angular, Java,
   Spring Boot, Quarkus, Express, empty)
 - **Real filesystem (desktop)** — Rust scans project directories, streams
-  file contents on demand, watches for external changes, and keeps `.aven/`
+  file contents on demand, watches for external changes, and keeps `.veyn/`
   project metadata in sync
 - **Real Git (desktop)** — status, staging, diffs, commits, branches, and
   history via the real `git` CLI (SSH agent, GPG signing, credential
@@ -28,7 +28,7 @@ for UI development.
   (zsh / bash / fish / pwsh) rendered through xterm.js, with cwd
   tracking and scrollback
 - **Encrypted workspace archives** — export/import the whole workspace as a
-  PIN-protected `.aven` archive (PBKDF2 + AES-256-GCM)
+  PIN-protected `.veyn` archive (PBKDF2 + AES-256-GCM)
 - **Notes with media** — rich notes supporting images and video, stored
   locally
 - **Appearance** — Light/Dark/System themes, curated blurred wallpapers or
@@ -131,7 +131,7 @@ projects live wherever you choose (default `~/Projects`).
 - [x] Phase 3 — Real filesystem commands + file watcher (metadata-only
       tree scans, lazy `read_file_text`, atomic writes, entry CRUD with
       trash, project scaffolding/import, native dialogs, `notify`
-      watcher emitting `aven://fs-changed`, `.aven/` disk sync)
+      watcher emitting `aven://fs-changed`, `.veyn/` disk sync)
 - [x] Phase 4 — Real archive/restore (OS archive dir, prune-list with
       hard-blocked `.git`, EXDEV copy fallback, progress events, SQLite
       metadata round-trip)
@@ -143,7 +143,7 @@ projects live wherever you choose (default `~/Projects`).
       stage/unstage, commit, branches, log, bounded diff)
 - [x] Phase 7 — On-disk media vault (`<data_dir>/media/` + `media`
       table, `aven-media://` protocol with HTTP Range for video seeking,
-      magic-byte validation) + encrypted `Workspace.aven` export/import
+      magic-byte validation) + encrypted `Workspace.veyn` export/import
       (AES-256-GCM, PBKDF2 150k, gzip, `.git`-safe pruning, native save/
       open dialogs, progress events)
 - [x] Phase 8 — Updater signing (Ed25519, key outside git) + GitHub

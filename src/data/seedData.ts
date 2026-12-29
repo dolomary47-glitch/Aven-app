@@ -132,12 +132,12 @@ const avenFiles: FileNode[] = [
       ),
       f(
         'src-tauri/Cargo.toml',
-        `[package]\nname = "aven"\nversion = "1.0.0"\nedition = "2021"\n\n[dependencies]\ntauri = { version = "2" }\nnotify = "7"\nportable-pty = "0.8"\nrusqlite = { version = "0.32", features = ["bundled"] }\n`,
+        `[package]\nname = "veyn"\nversion = "1.0.0"\nedition = "2021"\n\n[dependencies]\ntauri = { version = "2" }\nnotify = "7"\nportable-pty = "0.8"\nrusqlite = { version = "0.32", features = ["bundled"] }\n`,
         daysAgo(2)
       ),
       f(
         'src-tauri/src/main.rs',
-        `fn main() {\n    println!("AVEN Tauri backend ready");\n}\n`,
+        `fn main() {\n    println!("Veyn Tauri backend ready");\n}\n`,
         daysAgo(3)
       ),
     ],
@@ -148,7 +148,7 @@ const avenFiles: FileNode[] = [
     [
       f(
         'docs/architecture.md',
-        `# Architecture Notes\n\nAVEN separates the **React + TypeScript** frontend from native **Tauri 2 (Rust)** operations.\n\n## Core Boundaries\n\n- **SQLite** stores project metadata, tasks, notes, and preferences.\n- **notify** handles debounced filesystem monitoring.\n- **portable-pty** powers real shell sessions inside each workspace.\n`,
+        `# Architecture Notes\n\nVeyn separates the **React + TypeScript** frontend from native **Tauri 2 (Rust)** operations.\n\n## Core Boundaries\n\n- **SQLite** stores project metadata, tasks, notes, and preferences.\n- **notify** handles debounced filesystem monitoring.\n- **portable-pty** powers real shell sessions inside each workspace.\n`,
         daysAgo(1)
       ),
       f(
@@ -163,7 +163,7 @@ const avenFiles: FileNode[] = [
     'package.json',
     JSON.stringify(
       {
-        name: 'aven-desktop',
+        name: 'veyn-desktop',
         version: '1.0.0',
         private: true,
         scripts: {
@@ -183,7 +183,7 @@ const avenFiles: FileNode[] = [
   ),
   f(
     'README.md',
-    `# AVEN\n\n> A space for everything you build.\n\nPersonal local-first developer workspace built with **React**, **TypeScript**, **Tailwind CSS**, and **Tauri 2**.\n\n## Development\n\n\`\`\`bash\nnpm install\nnpm run dev\n\`\`\`\n\n## Core Pillars\n\n1. **Project Library** — Organize local folders without moving them.\n2. **Project Workspace** — Browse files, track tasks, notes, and local Git.\n3. **Developer Tools** — Launch external editors and integrated shell sessions.\n`,
+    `# Veyn\n\n> A space for everything you build.\n\nPersonal local-first developer workspace built with **React**, **TypeScript**, **Tailwind CSS**, and **Tauri 2**.\n\n## Development\n\n\`\`\`bash\nnpm install\nnpm run dev\n\`\`\`\n\n## Core Pillars\n\n1. **Project Library** — Organize local folders without moving them.\n2. **Project Workspace** — Browse files, track tasks, notes, and local Git.\n3. **Developer Tools** — Launch external editors and integrated shell sessions.\n`,
     hoursAgo(6)
   ),
 ];
@@ -302,11 +302,11 @@ const pyFiles: FileNode[] = [
 
 export const SEED_PROJECTS: Project[] = [
   {
-    id: 'proj_aven',
-    name: 'AVEN Desktop',
-    slug: 'aven-desktop',
+    id: 'proj_veyn',
+    name: 'Veyn Desktop',
+    slug: 'veyn-desktop',
     description: 'Local-first personal developer workspace wrapping real project folders, file monitoring, terminal sessions, and external editors.',
-    path: joinOsPath(INITIAL_PROJECTS_DIR, 'aven-desktop', DETECTED_OS),
+    path: joinOsPath(INITIAL_PROJECTS_DIR, 'veyn-desktop', DETECTED_OS),
     type: 'Desktop App',
     category: 'Developer Tools',
     templateId: 'react_vite',
@@ -468,8 +468,8 @@ export const SEED_PROJECTS: Project[] = [
             {
               path: 'docs/architecture.md',
               status: 'modified',
-              previousContent: `# Architecture Notes\n\nAVEN separates the **React + TypeScript** frontend from native **Tauri 2 (Rust)** operations.\n`,
-              currentContent: `# Architecture Notes\n\nAVEN separates the **React + TypeScript** frontend from native **Tauri 2 (Rust)** operations.\n\n## Core Boundaries\n\n- **SQLite** stores project metadata, tasks, notes, and preferences.\n- **notify** handles debounced filesystem monitoring.\n- **portable-pty** powers real shell sessions inside each workspace.\n`,
+              previousContent: `# Architecture Notes\n\nVeyn separates the **React + TypeScript** frontend from native **Tauri 2 (Rust)** operations.\n`,
+              currentContent: `# Architecture Notes\n\nVeyn separates the **React + TypeScript** frontend from native **Tauri 2 (Rust)** operations.\n\n## Core Boundaries\n\n- **SQLite** stores project metadata, tasks, notes, and preferences.\n- **notify** handles debounced filesystem monitoring.\n- **portable-pty** powers real shell sessions inside each workspace.\n`,
             },
           ],
         },
@@ -484,13 +484,13 @@ export const SEED_PROJECTS: Project[] = [
               path: 'src-tauri/Cargo.toml',
               status: 'added',
               previousContent: '',
-              currentContent: `[package]\nname = "aven"\nversion = "1.0.0"\nedition = "2021"\n\n[dependencies]\ntauri = { version = "2" }\nnotify = "7"\nportable-pty = "0.8"\nrusqlite = { version = "0.32", features = ["bundled"] }\n`,
+              currentContent: `[package]\nname = "veyn"\nversion = "1.0.0"\nedition = "2021"\n\n[dependencies]\ntauri = { version = "2" }\nnotify = "7"\nportable-pty = "0.8"\nrusqlite = { version = "0.32", features = ["bundled"] }\n`,
             },
             {
               path: 'src-tauri/src/main.rs',
               status: 'added',
               previousContent: '',
-              currentContent: `fn main() {\n    println!("AVEN Tauri backend ready");\n}\n`,
+              currentContent: `fn main() {\n    println!("Veyn Tauri backend ready");\n}\n`,
             },
           ],
         },
@@ -731,8 +731,8 @@ export const SEED_PROJECTS: Project[] = [
 export const SEED_ACTIVITIES: ActivityEvent[] = [
   {
     id: 'act_1',
-    projectId: 'proj_aven',
-    projectName: 'AVEN Desktop',
+    projectId: 'proj_veyn',
+    projectName: 'Veyn Desktop',
     category: 'file',
     action: 'modified',
     target: 'src/App.tsx',
@@ -741,8 +741,8 @@ export const SEED_ACTIVITIES: ActivityEvent[] = [
   },
   {
     id: 'act_2',
-    projectId: 'proj_aven',
-    projectName: 'AVEN Desktop',
+    projectId: 'proj_veyn',
+    projectName: 'Veyn Desktop',
     category: 'file',
     action: 'created',
     target: 'src/components/FileTree.tsx',
@@ -751,11 +751,11 @@ export const SEED_ACTIVITIES: ActivityEvent[] = [
   },
   {
     id: 'act_3',
-    projectId: 'proj_aven',
-    projectName: 'AVEN Desktop',
+    projectId: 'proj_veyn',
+    projectName: 'Veyn Desktop',
     category: 'editor',
     action: 'opened in Cursor',
-    target: joinOsPath(INITIAL_PROJECTS_DIR, 'aven-desktop', DETECTED_OS),
+    target: joinOsPath(INITIAL_PROJECTS_DIR, 'veyn-desktop', DETECTED_OS),
     timestamp: hoursAgo(2.5),
   },
   {
@@ -770,8 +770,8 @@ export const SEED_ACTIVITIES: ActivityEvent[] = [
   },
   {
     id: 'act_5',
-    projectId: 'proj_aven',
-    projectName: 'AVEN Desktop',
+    projectId: 'proj_veyn',
+    projectName: 'Veyn Desktop',
     category: 'git',
     action: 'committed',
     target: 'a8f31c2',
@@ -790,8 +790,8 @@ export const SEED_ACTIVITIES: ActivityEvent[] = [
   },
   {
     id: 'act_7',
-    projectId: 'proj_aven',
-    projectName: 'AVEN Desktop',
+    projectId: 'proj_veyn',
+    projectName: 'Veyn Desktop',
     category: 'task',
     action: 'completed',
     target: 'Design dual-theme surface tokens',

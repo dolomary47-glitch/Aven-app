@@ -320,7 +320,7 @@ export function SettingsView({
                 <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-medium text-[var(--text-primary)]">Startup section</div>
-                    <div className="text-xs text-[var(--text-muted)]">Which view opens when AVEN launches.</div>
+                    <div className="text-xs text-[var(--text-muted)]">Which view opens when Veyn launches.</div>
                   </div>
                   <AvenSelect<LibrarySection>
                     value={settings.startupSection}
@@ -341,7 +341,7 @@ export function SettingsView({
                   <div>
                     <div className="text-sm font-medium text-[var(--text-primary)]">Launch intro animation</div>
                     <div className="text-xs text-[var(--text-muted)]">
-                      Hold 1s for Tauri startup settle, then reveal the AVEN signature into your startup page.
+                      Hold 1s for Tauri startup settle, then reveal the Veyn signature into your startup page.
                     </div>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
@@ -366,7 +366,7 @@ export function SettingsView({
                 <div className="py-4 flex items-center justify-between gap-4">
                   <div>
                     <div className="text-sm font-medium text-[var(--text-primary)]">Check for desktop updates</div>
-                    <div className="text-xs text-[var(--text-muted)]">Notify when a newer AVEN release is available.</div>
+                    <div className="text-xs text-[var(--text-muted)]">Notify when a newer Veyn release is available.</div>
                   </div>
                   <input
                     type="checkbox"
@@ -1022,15 +1022,15 @@ export function SettingsView({
               <div>
                 <h2 className="font-display text-base font-medium tracking-[-0.02em] text-[var(--text-primary)]">Data & Backup</h2>
                 <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                  Move your entire workspace between PCs using a compressed, 4-digit PIN-encrypted <span className="font-mono">.aven</span> archive.
+                  Move your entire workspace between PCs using a compressed, 4-digit PIN-encrypted <span className="font-mono">.veyn</span> archive.
                 </p>
               </div>
               <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
                 <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-medium text-[var(--text-primary)]">Export workspace (.aven)</div>
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Export workspace (.veyn)</div>
                     <div className="text-xs text-[var(--text-muted)]">
-                      Compresses and encrypts projects, tasks, notes, drafts, and settings into <span className="font-mono">Workspace.aven</span>. Excludes <span className="font-mono">node_modules</span> and build folders; keeps <span className="font-mono">.git</span>.
+                      Compresses and encrypts projects, tasks, notes, drafts, and settings into <span className="font-mono">Workspace.veyn</span>. Excludes <span className="font-mono">node_modules</span> and build folders; keeps <span className="font-mono">.git</span>.
                     </div>
                   </div>
                   <button
@@ -1044,15 +1044,15 @@ export function SettingsView({
                 </div>
                 <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-medium text-[var(--text-primary)]">Import workspace (.aven)</div>
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Import workspace (.veyn)</div>
                     <div className="text-xs text-[var(--text-muted)]">
-                      Select a <span className="font-mono">.aven</span> archive and enter its 4-digit code to unlock and restore.
+                      Select a <span className="font-mono">.veyn</span> archive and enter its 4-digit code to unlock and restore.
                     </div>
                   </div>
                   <label className="aven-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer whitespace-nowrap shrink-0">
                     <Upload className="h-3.5 w-3.5" />
                     Import Workspace
-                    <input type="file" accept=".aven,application/octet-stream" onChange={handleArchiveFilePick} className="hidden" />
+                    <input type="file" accept=".veyn,application/octet-stream" onChange={handleArchiveFilePick} className="hidden" />
                   </label>
                 </div>
                 <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1080,13 +1080,13 @@ export function SettingsView({
               <div className="flex items-center gap-4 pb-5 border-b border-[var(--border-hairline)]">
                 <BrandMark size={32} />
                 <div>
-                  <h2 className="font-display text-base font-medium tracking-[-0.02em] text-[var(--text-primary)]">AVEN</h2>
+                  <h2 className="font-display text-base font-medium tracking-[-0.02em] text-[var(--text-primary)]">Veyn</h2>
                   <p className="text-xs text-[var(--text-muted)] tabular-nums">Version {APP_VERSION}</p>
                 </div>
               </div>
 
               <p className="text-sm leading-relaxed text-[var(--text-secondary)] max-w-xl">
-                A space for everything you build. AVEN keeps your projects, files, terminal sessions,
+                A space for everything you build. Veyn keeps your projects, files, terminal sessions,
                 external editors, tasks, notes, and local Git together in one calm workspace.
               </p>
 
@@ -1098,7 +1098,7 @@ export function SettingsView({
                     </span>
                     <div>
                       <div className="text-sm font-medium text-[var(--text-primary)]">
-                        AVEN {availableUpdate.version} is available
+                        Veyn {availableUpdate.version} is available
                       </div>
                       <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                         {availableUpdate.body || 'Install the latest desktop update now.'}
@@ -1123,7 +1123,7 @@ export function SettingsView({
                   rel="noreferrer"
                   className="aven-press inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                 >
-                  <span>Visit AVEN website</span>
+                  <span>Visit Veyn website</span>
                   <ExternalLink className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 </a>
               </div>

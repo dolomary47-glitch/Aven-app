@@ -149,7 +149,7 @@ export function GenerateProjectModal({
               {step === 'location' && 'Step 1 of 3 · Validate blueprint & destination'}
               {step === 'preview' && 'Step 2 of 3 · Preview output & confirm'}
               {step === 'generating' && 'Generating project workspace…'}
-              {step === 'done' && (resultProject ? 'Project ready in AVEN' : 'Generation did not complete')}
+              {step === 'done' && (resultProject ? 'Project ready in Veyn' : 'Generation did not complete')}
             </p>
           </div>
           {step !== 'generating' && (
@@ -282,7 +282,7 @@ export function GenerateProjectModal({
 
                 <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-1.5">
                   <div className="font-semibold text-[var(--text-primary)]">
-                    AVEN Metadata ({preview.avenFiles.length})
+                    Veyn Metadata ({preview.avenFiles.length})
                   </div>
                   <ul className="font-mono text-[11px] text-[var(--text-muted)] space-y-0.5 max-h-40 overflow-y-auto">
                     {preview.avenFiles.map((f) => (

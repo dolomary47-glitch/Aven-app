@@ -146,7 +146,7 @@ export function ProjectsView({
       { type: 'separator', id: 'sep-danger' },
       {
         id: 'unregister',
-        label: 'Remove from AVEN',
+        label: 'Remove from Veyn',
         icon: <Unlink className="h-3.5 w-3.5" />,
         onSelect: () => onUnregisterProject(project),
       },

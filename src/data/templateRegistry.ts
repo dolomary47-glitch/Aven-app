@@ -182,7 +182,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     id: 'empty',
     name: 'Empty Project',
     version: '1.0.0',
-    description: 'Clean directory with a minimal README and AVEN workspace folder.',
+    description: 'Clean directory with a minimal README and Veyn workspace folder.',
     suggestedTypeId: 'general',
     defaultType: 'General',
     compatibleTypes: ['general', 'web_app', 'desktop_app', 'mobile_app', 'api_backend', 'cli_tool', 'library'],
@@ -199,7 +199,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       return [
         makeFile(
           'README.md',
-          `# ${name}\n\n${description || 'Local project workspace managed in AVEN.'}\n`,
+          `# ${name}\n\n${description || 'Local project workspace managed in Veyn.'}\n`,
           now
         ),
       ];

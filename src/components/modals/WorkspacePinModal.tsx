@@ -16,7 +16,7 @@ interface WorkspacePinModalProps {
 export function WorkspacePinModal({
   open,
   mode,
-  fileName = 'Workspace.aven',
+  fileName = 'Workspace.veyn',
   projectCount = 0,
   draftCount = 0,
   busy = false,
@@ -127,7 +127,7 @@ export function WorkspacePinModal({
               <Lock className="h-4 w-4" />
             </span>
             <h3 className="font-display text-base font-medium tracking-[-0.02em] text-[var(--text-primary)]">
-              {mode === 'export' ? 'Protect Workspace.aven' : 'Unlock Workspace.aven'}
+              {mode === 'export' ? 'Protect Workspace.veyn' : 'Unlock Workspace.veyn'}
             </h3>
           </div>
           <button
@@ -230,7 +230,7 @@ export function WorkspacePinModal({
                   ? 'Encrypting…'
                   : 'Unlocking…'
                 : mode === 'export'
-                  ? 'Export Workspace.aven'
+                  ? 'Export Workspace.veyn'
                   : 'Unlock & Import'}
             </button>
           </div>

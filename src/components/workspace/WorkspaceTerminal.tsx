@@ -101,7 +101,7 @@ function XtermSessionPane({ sessionId, shell, cwd, onTerminal }: XtermSessionPan
 
     // Spawn (or respawn on shell/cwd change) with current dimensions.
     void ptySpawn(sessionId, cwd, shell, term.cols, term.rows).catch((err) => {
-      term.write(`\r\n\x1b[31m[aven] failed to start ${shell}: ${String(err)}\x1b[0m\r\n`);
+      term.write(`\r\n\x1b[31m[veyn] failed to start ${shell}: ${String(err)}\x1b[0m\r\n`);
     });
 
     let disposed = false;

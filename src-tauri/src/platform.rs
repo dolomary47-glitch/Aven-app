@@ -1,12 +1,13 @@
 //! OS-specific directory helpers.
 //!
-//! AVEN keeps all app-managed data under a single per-OS root:
+//! Veyn keeps all app-managed data under a single per-OS root:
 //! - Linux:   `~/.local/aven`
 //! - macOS:   `~/Library/Application Support/AVEN`
 //! - Windows: `%LOCALAPPDATA%\AVEN`
 //!
-//! User projects always live wherever the user puts them; only AVEN's own
+//! User projects always live wherever the user puts them; only Veyn's own
 //! data (SQLite db, media blobs, archives, backups) lives under this root.
+//! (Directory names keep the legacy `aven` spelling for compatibility.)
 
 use crate::error::{path_err, AvenError};
 use std::path::PathBuf;
@@ -28,7 +29,7 @@ pub fn detect_os() -> OsKind {
     }
 }
 
-/// Per-OS AVEN data root. Does not create the directory.
+/// Per-OS Veyn data root. Does not create the directory.
 pub fn aven_root_dir() -> Result<PathBuf, AvenError> {
     let dir = match detect_os() {
         OsKind::Linux => dirs::home_dir()

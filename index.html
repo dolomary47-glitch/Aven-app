@@ -3,9 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AVEN — Personal Developer Workspace</title>
+    <title>Veyn — Personal Developer Workspace</title>
     <meta name="description" content="A space for everything you build. Centralize, organize, and interact with your local software development projects." />
-    <meta property="og:title" content="AVEN — Personal Developer Workspace" />
+    <meta property="og:title" content="Veyn — Personal Developer Workspace" />
     <meta property="og:description" content="A space for everything you build. Centralize, organize, and interact with your local software development projects." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -16,7 +16,9 @@
     <script>
       (function () {
         try {
-          var raw = localStorage.getItem('aven_workspace_store_v2');
+          var raw =
+            localStorage.getItem('veyn_workspace_store_v2') ||
+            localStorage.getItem('aven_workspace_store_v2');
           var theme = 'light';
           if (raw) {
             var parsed = JSON.parse(raw);

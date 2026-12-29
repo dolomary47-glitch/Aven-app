@@ -19,7 +19,9 @@ function migrateSection(value: unknown): LibrarySection {
   return 'home';
 }
 
-const STORAGE_KEY = 'aven_workspace_store_v2';
+const STORAGE_KEY = 'veyn_workspace_store_v2';
+/** Pre-rename key — still read once for legacy import/migration. */
+const LEGACY_STORAGE_KEY = 'aven_workspace_store_v2';
 const TAURI_SAVE_DEBOUNCE_MS = 400;
 
 /**
@@ -64,7 +66,8 @@ function normalizeLoadedState(parsed: Partial<AvenStoreState>): AvenStoreState {
 
 function loadStoreBrowser(): AvenStoreState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw =
+      localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return INITIAL_STORE;
     const parsed = JSON.parse(raw) as Partial<AvenStoreState>;
     if (!parsed || !Array.isArray(parsed.projects) || !parsed.settings) {
@@ -78,7 +81,8 @@ function loadStoreBrowser(): AvenStoreState {
 
 function readLegacyLocalStorage(): Partial<AvenStoreState> | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw =
+      localStorage.getItem(LEGACY_STORAGE_KEY) ?? localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AvenStoreState>;
     return parsed && Array.isArray(parsed.projects) ? parsed : null;
@@ -113,6 +117,7 @@ export async function loadStoreAsync(): Promise<AvenStoreState> {
       try {
         await invokeAven('import_legacy_store', { stateJson: legacy });
         localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
         remote = await invokeAven<Partial<AvenStoreState> | null>('load_workspace_state');
       } catch {
         // Import is best-effort; fall through to whatever the DB holds.
@@ -183,6 +188,8 @@ export function saveStore(state: AvenStoreState): void {
   }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    // One-time cleanup of the pre-rename key once the new one exists.
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
     // Ignore storage quota errors gracefully
   }

@@ -25,7 +25,8 @@ import {
   projectTypeLabelToId,
 } from '../data/templateRegistry';
 
-export const DRAFT_FORMAT_ID = 'aven-project-draft';
+export const DRAFT_FORMAT_ID = 'veyn-project-draft';
+const LEGACY_DRAFT_FORMAT_ID = 'aven-project-draft';
 export const DRAFT_SCHEMA_VERSION = 1;
 
 const VALID_TYPE_IDS = new Set<ProjectTypeId>(PROJECT_TYPES.map((t) => t.id));
@@ -156,7 +157,7 @@ export function buildDefaultArchitecture(
     '## Key Files & Directories',
     '',
     entryList,
-    '- `.aven/` — Local AVEN workspace metadata, draft snapshot, tasks, notes, and generation manifest.',
+    '- `.veyn/` — Local Veyn workspace metadata, draft snapshot, tasks, notes, and generation manifest.',
     '',
     '## Components & Modules',
     '',
@@ -169,7 +170,7 @@ export function buildDefaultArchitecture(
     '## Security & Configuration',
     '',
     '- [Placeholder: Outline authentication, validation rules, and configuration management.]',
-    '- Never store API keys, tokens, or credentials inside `.aven/` or draft Markdown files.',
+    '- Never store API keys, tokens, or credentials inside `.veyn/` or draft Markdown files.',
     '',
   ].join('\n');
 }
@@ -267,7 +268,7 @@ export function validateProjectDraft(data: ProjectDraftData): DraftValidationRes
   const errors: DraftValidationIssue[] = [];
   const warnings: DraftValidationIssue[] = [];
 
-  if (data.format !== DRAFT_FORMAT_ID) {
+  if (data.format !== DRAFT_FORMAT_ID && data.format !== LEGACY_DRAFT_FORMAT_ID) {
     errors.push({
       field: 'format',
       message: `Expected format "${DRAFT_FORMAT_ID}", got "${String(data.format)}".`,
@@ -454,10 +455,10 @@ export function serializeProjectDraft(data: ProjectDraftData): string {
       : [
           `# ${data.project.name.trim() || 'Project Draft'}`,
           '',
-          data.project.description.trim() || 'Project blueprint managed by AVEN.',
+          data.project.description.trim() || 'Project blueprint managed by Veyn.',
           '',
-          '> This file uses the canonical `aven-project-draft` schema (v1).',
-          '> Import it in AVEN → Drafts to review, edit, and generate the project locally.',
+          '> This file uses the canonical `veyn-project-draft` schema (v1).',
+          '> Import it in Veyn → Drafts to review, edit, and generate the project locally.',
         ].join('\n');
 
   return `---\n${yamlText}---\n\n${body}\n`;
@@ -542,7 +543,7 @@ export function parseProjectDraft(markdown: string): ParseDraftResult {
   const warnings: DraftValidationIssue[] = [];
 
   const formatRaw = asString(root.format);
-  if (formatRaw !== DRAFT_FORMAT_ID) {
+  if (formatRaw !== DRAFT_FORMAT_ID && formatRaw !== LEGACY_DRAFT_FORMAT_ID) {
     errors.push({
       field: 'format',
       message: `Expected format "${DRAFT_FORMAT_ID}", got "${formatRaw || '(missing)'}".`,
@@ -675,7 +676,10 @@ export function parseProjectDraft(markdown: string): ParseDraftResult {
   const bodyMarkdown = match[2] ? match[2].replace(/^\n+/, '').trimEnd() : undefined;
 
   const data: ProjectDraftData = {
-    format: formatRaw === DRAFT_FORMAT_ID ? DRAFT_FORMAT_ID : (formatRaw as 'aven-project-draft'),
+    format:
+      formatRaw === DRAFT_FORMAT_ID || formatRaw === LEGACY_DRAFT_FORMAT_ID
+        ? formatRaw
+        : (formatRaw as 'veyn-project-draft'),
     schema_version: typeof versionRaw === 'number' ? versionRaw : Number(versionRaw),
     project: {
       name: asString(projectObj?.name),
@@ -781,7 +785,7 @@ export function buildAiDraftPrompt(options: {
     preferences.push(`- Preferred project type: \`${options.preferredType}\``);
   }
 
-  return `You are helping me plan a software project for AVEN, a local-first developer workspace.
+  return `You are helping me plan a software project for Veyn, a local-first developer workspace.
 
 ## Workflow
 1. First, read my project idea below.
@@ -806,7 +810,7 @@ ${templateList}
 ## Required \`project-draft.md\` Schema
 \`\`\`markdown
 ---
-format: aven-project-draft
+format: veyn-project-draft
 schema_version: 1
 project:
   name: "My Project"

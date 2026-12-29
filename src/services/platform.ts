@@ -186,20 +186,20 @@ export const ARCHIVE_PRUNE_DIRS = [
 ];
 
 /**
- * Returns the OS-appropriate AVEN archive root directory.
- * - Linux:   ~/.local/aven/archive
- * - macOS:   ~/Library/Application Support/AVEN/archive
- * - Windows: %LOCALAPPDATA%\AVEN\archive
+ * Returns the OS-appropriate Veyn archive root directory.
+ * - Linux:   ~/.local/veyn/archive
+ * - macOS:   ~/Library/Application Support/Veyn/archive
+ * - Windows: %LOCALAPPDATA%\Veyn\archive
  */
 export function getArchiveDir(os: HostOS, userName = 'dev'): string {
   const userDir = sanitizeUserFolder(userName);
   switch (os) {
     case 'windows':
-      return `C:\\Users\\${userDir}\\AppData\\Local\\AVEN\\archive`;
+      return `C:\\Users\\${userDir}\\AppData\\Local\\Veyn\\archive`;
     case 'macos':
-      return `/Users/${userDir}/Library/Application Support/AVEN/archive`;
+      return `/Users/${userDir}/Library/Application Support/Veyn/archive`;
     case 'linux':
-      return `/home/${userDir}/.local/aven/archive`;
+      return `/home/${userDir}/.local/veyn/archive`;
   }
 }
 

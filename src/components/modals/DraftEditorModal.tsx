@@ -559,7 +559,7 @@ export function DraftEditorModal({
 
               {data.notes.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[var(--border-hairline)] py-8 text-center text-xs text-[var(--text-muted)]">
-                  Add design decisions, open questions, or technical specs to carry into `.aven/notes/`.
+                  Add design decisions, open questions, or technical specs to carry into `.veyn/notes/`.
                 </div>
               ) : (
                 <div className="space-y-3">

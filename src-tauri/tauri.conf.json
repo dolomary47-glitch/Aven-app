@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AVEN",
+  "productName": "Veyn",
   "version": "1.0.0",
-  "identifier": "app.aven.desktop",
+  "identifier": "app.veyn.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:3000",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AVEN",
+        "title": "Veyn",
         "width": 1280,
         "height": 800,
         "minWidth": 960,
@@ -55,6 +55,6 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Personal developer workspace",
-    "longDescription": "AVEN — a local-first personal developer workspace for managing software projects, files, terminal sessions, tasks, notes, activity, and local Git."
+    "longDescription": "Veyn — a local-first personal developer workspace for managing software projects, files, terminal sessions, tasks, notes, activity, and local Git."
   }
 }

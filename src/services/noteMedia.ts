@@ -1,6 +1,6 @@
 import { invokeAven, isTauriRuntime } from './tauriBridge';
 
-const DB_NAME = 'aven_note_media_v1';
+const DB_NAME = 'veyn_note_media_v1';
 const STORE_NAME = 'media';
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB

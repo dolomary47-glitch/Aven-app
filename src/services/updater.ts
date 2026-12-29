@@ -4,7 +4,7 @@ import { invokeAven, isTauriRuntime } from './tauriBridge';
 export { isTauriRuntime };
 
 export const APP_VERSION = '1.0.0';
-export const APP_WEBSITE_URL = 'https://aven.app';
+export const APP_WEBSITE_URL = 'https://veyn.app';
 
 export interface AppUpdateInfo {
   available: boolean;
@@ -56,7 +56,7 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
  */
 export async function installAppUpdate(update: AppUpdateInfo): Promise<void> {
   if (!isTauriRuntime()) {
-    throw new Error('Updates can only be installed from the AVEN desktop app.');
+    throw new Error('Updates can only be installed from the Veyn desktop app.');
   }
   if (typeof update.rid !== 'number') {
     throw new Error('Missing updater resource handle. Please re-check for updates.');

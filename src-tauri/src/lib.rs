@@ -1,4 +1,4 @@
-//! AVEN desktop backend.
+//! Veyn desktop backend.
 //!
 //! Module layout:
 //! - `error`     — unified `AvenError` serialized to the frontend
@@ -86,7 +86,7 @@ pub fn run() {
         .setup(|app| {
             let state = AppState::new(app.handle())?;
             app.manage(state);
-            tracing::info!("AVEN backend initialized");
+            tracing::info!("Veyn backend initialized");
 
             if let Some(window) = app.get_webview_window("main") {
                 commands::window::hook_window_events(&window);
@@ -172,7 +172,7 @@ pub fn run() {
             commands::backup::import_workspace_archive,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building AVEN");
+        .expect("error while building Veyn");
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {

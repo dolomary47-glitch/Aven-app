@@ -2,7 +2,7 @@ import { invokeAven, isTauriRuntime } from './tauriBridge';
 
 /**
  * Typed wrappers for the Rust encrypted-workspace commands
- * (`commands/backup.rs`). The `.aven` envelope is byte-compatible with
+ * (`commands/backup.rs`). The `.veyn` envelope is byte-compatible with
  * `avenArchive.ts` — archives made in the browser still import here.
  */
 

@@ -332,7 +332,7 @@ pub fn read_text_file(path: &Path, max_bytes: u64) -> Result<ReadFileResult, Ave
     let sniff = &buf[..buf.len().min(BINARY_SNIFF_BYTES)];
     if sniff.contains(&0) {
         return Err(AvenError::InvalidInput(
-            "binary file — AVEN only opens text files".into(),
+            "binary file — Veyn only opens text files".into(),
         ));
     }
     let content = String::from_utf8(buf).map_err(|_| {

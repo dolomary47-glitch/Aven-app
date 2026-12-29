@@ -113,11 +113,11 @@ pub async fn archive_project(
                 archive_request.project_path
             )));
         }
-        // Never archive the archive root itself or AVEN's data dir.
+        // Never archive the archive root itself or Veyn's data dir.
         if let Ok(root_canon) = fsops::canonical_existing(&archive_root) {
             if src == root_canon || src.starts_with(&root_canon) {
                 return Err(AvenError::InvalidInput(
-                    "refusing to archive inside the AVEN archive directory".into(),
+                    "refusing to archive inside the Veyn archive directory".into(),
                 ));
             }
         }

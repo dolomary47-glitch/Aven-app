@@ -1,4 +1,4 @@
-//! SQLite persistence layer for the AVEN workspace store.
+//! SQLite persistence layer for the Veyn workspace store.
 //!
 //! Design notes:
 //! - Domain payloads (projects, tasks, notes, drafts) are stored as JSON
@@ -110,7 +110,7 @@ const MIGRATIONS: &[(&str, &str)] = &[(
     "#,
 )];
 
-/// Opens (creating if needed) the AVEN database at `path`, enables WAL +
+/// Opens (creating if needed) the Veyn database at `path`, enables WAL +
 /// foreign keys, and runs pending migrations.
 pub fn open(path: &Path) -> Result<Db, AvenError> {
     if let Some(parent) = path.parent() {

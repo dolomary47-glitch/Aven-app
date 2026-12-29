@@ -268,7 +268,7 @@ pub async fn reveal_in_file_manager(abs_path: AbsPath) -> Result<(), AvenError> 
 }
 
 /// Permanently delete an absolute path (project "Delete files" flow).
-/// Refuses filesystem roots, the home directory, and the AVEN data dir.
+/// Refuses filesystem roots, the home directory, and the Veyn data dir.
 #[tauri::command]
 pub async fn delete_absolute_path(
     state: State<'_, AppState>,
@@ -294,7 +294,7 @@ pub async fn delete_absolute_path(
         if let Ok(root) = fsops::canonical_existing(&aven_root) {
             if target == root || target.starts_with(&root) {
                 return Err(AvenError::InvalidInput(
-                    "refusing to delete inside the AVEN data directory".into(),
+                    "refusing to delete inside the Veyn data directory".into(),
                 ));
             }
         }

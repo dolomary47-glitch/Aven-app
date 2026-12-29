@@ -1,4 +1,4 @@
-//! Unified error type for all AVEN Tauri commands.
+//! Unified error type for all Veyn Tauri commands.
 //!
 //! Every command returns `Result<T, AvenError>`. `AvenError` serializes to
 //! `{ "code": string, "message": string }` so the frontend can switch on

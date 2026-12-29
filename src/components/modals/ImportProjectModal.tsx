@@ -146,7 +146,7 @@ export function ImportProjectModal({
         name: 'README.md',
         type: 'file' as const,
         path: 'README.md',
-        content: `# ${inferredName}\n\nRegistered in AVEN from \`${cleanPath}\`.\n`,
+        content: `# ${inferredName}\n\nRegistered in Veyn from \`${cleanPath}\`.\n`,
         size: 64 + inferredName.length + cleanPath.length,
         updatedAt: now,
       },
@@ -344,7 +344,7 @@ export function ImportProjectModal({
           <div className="flex items-start gap-2 rounded-xl bg-[var(--bg-subtle)] px-3 py-2.5 text-xs text-[var(--text-secondary)]">
             <Info className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[var(--text-muted)]" />
             <span>
-              Removing an imported project from AVEN later only unregisters it—your files stay intact on disk.
+              Removing an imported project from Veyn later only unregisters it—your files stay intact on disk.
             </span>
           </div>
 

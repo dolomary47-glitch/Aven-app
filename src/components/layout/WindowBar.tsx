@@ -66,8 +66,8 @@ export function WindowBar({
           type="button"
           onClick={onGoHome}
           className="aven-press flex items-center justify-center h-10 w-10 rounded-full hover:bg-[var(--bg-hover)]"
-          title="AVEN Home"
-          aria-label="AVEN Home"
+          title="Veyn Home"
+          aria-label="Veyn Home"
         >
           <BrandMark size={24} />
         </button>
