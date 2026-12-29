@@ -28,6 +28,12 @@ pub enum AvenError {
     #[error("conflict: {0}")]
     Conflict(String),
 
+    #[error("invalid archive: {0}")]
+    InvalidArchive(String),
+
+    #[error("invalid PIN: {0}")]
+    InvalidPin(String),
+
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
 
@@ -43,6 +49,8 @@ impl AvenError {
             AvenError::NotFound(_) => "not_found",
             AvenError::InvalidInput(_) => "invalid_input",
             AvenError::Conflict(_) => "conflict",
+            AvenError::InvalidArchive(_) => "invalid_archive",
+            AvenError::InvalidPin(_) => "invalid_pin",
             AvenError::Database(_) => "database",
             AvenError::Internal(_) => "internal",
         }

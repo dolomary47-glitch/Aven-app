@@ -1,8 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Eraser, Plus, X } from 'lucide-react';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
+import { listen } from '@tauri-apps/api/event';
 import { Project, ShellType, TerminalLine, TerminalSession } from '../../types/aven';
 import { findNodeByPath, flattenFiles, makeId } from '../../services/storage';
 import { AvenSelect } from '../common/AvenSelect';
+import {
+  decodePtyChunk,
+  ptyClose,
+  ptyResize,
+  ptySpawn,
+  ptySupported,
+  ptyWrite,
+  PtyOutPayload,
+} from '../../services/terminalBridge';
 
 interface WorkspaceTerminalProps {
   project: Project;
@@ -38,6 +51,104 @@ function createInitialSession(shell: ShellType, projectPath: string): TerminalSe
   };
 }
 
+// ── Real PTY pane (Tauri runtime) ──────────────────────────────────────
+// One xterm.js instance per tab, kept mounted (hidden via `invisible`)
+// so switching tabs never loses scrollback. The PTY session id equals
+// the tab's session id; output arrives on `aven://pty-out`.
+
+function terminalTheme(): NonNullable<ConstructorParameters<typeof Terminal>[0]>['theme'] {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  return {
+    background: v('--terminal-bg', '#0b0f14'),
+    foreground: v('--terminal-text', '#d6dce6'),
+    cursor: v('--lime', '#a3e635'),
+    cursorAccent: v('--terminal-bg', '#0b0f14'),
+    selectionBackground: 'rgba(163, 230, 53, 0.25)',
+  };
+}
+
+interface XtermSessionPaneProps {
+  sessionId: string;
+  shell: ShellType;
+  cwd: string;
+  onTerminal: (sessionId: string, term: Terminal | null) => void;
+}
+
+function XtermSessionPane({ sessionId, shell, cwd, onTerminal }: XtermSessionPaneProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    const term = new Terminal({
+      cursorBlink: true,
+      fontSize: 13,
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
+      scrollback: 5000,
+      theme: terminalTheme(),
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(host);
+    try {
+      fit.fit();
+    } catch {
+      // hidden pane — will fit when it becomes visible again
+    }
+    onTerminal(sessionId, term);
+
+    // Spawn (or respawn on shell/cwd change) with current dimensions.
+    void ptySpawn(sessionId, cwd, shell, term.cols, term.rows).catch((err) => {
+      term.write(`\r\n\x1b[31m[aven] failed to start ${shell}: ${String(err)}\x1b[0m\r\n`);
+    });
+
+    let disposed = false;
+    const unlistenPromise = listen<PtyOutPayload>('aven://pty-out', (e) => {
+      if (e.payload.sessionId === sessionId) {
+        term.write(decodePtyChunk(e.payload.data));
+      }
+    });
+    const dataSub = term.onData((d) => {
+      void ptyWrite(sessionId, d).catch(() => {});
+    });
+    const resizeObserver = new ResizeObserver(() => {
+      if (disposed) return;
+      try {
+        fit.fit();
+        void ptyResize(sessionId, term.cols, term.rows).catch(() => {});
+      } catch {
+        // not measurable while hidden
+      }
+    });
+    resizeObserver.observe(host);
+
+    return () => {
+      disposed = true;
+      resizeObserver.disconnect();
+      dataSub.dispose();
+      void unlistenPromise.then((u) => u()).catch(() => {});
+      void ptyClose(sessionId).catch(() => {});
+      onTerminal(sessionId, null);
+      term.dispose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, shell, cwd]);
+
+  return <div ref={hostRef} className="h-full w-full" />;
+}
+
+/** Dump the visible+scrollback buffer as plain text (for Copy). */
+function termBufferText(term: Terminal): string {
+  const buf = term.buffer.active;
+  const lines: string[] = [];
+  for (let i = 0; i < buf.length; i++) {
+    lines.push(buf.getLine(i)?.translateToString(true) ?? '');
+  }
+  return lines.join('\n');
+}
+
 export function WorkspaceTerminal({
   project,
   preferredShell,
@@ -57,8 +168,16 @@ export function WorkspaceTerminal({
   const [historyIndex, setHistoryIndex] = useState(-1);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Real PTY mode (Tauri): xterm instances keyed by session id.
+  const ptyMode = ptySupported();
+  const termsRef = useRef(new Map<string, Terminal>());
 
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0];
+
+  const handleTerminalReady = (sessionId: string, term: Terminal | null) => {
+    if (term) termsRef.current.set(sessionId, term);
+    else termsRef.current.delete(sessionId);
+  };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -97,10 +216,19 @@ export function WorkspaceTerminal({
   };
 
   const clearActive = () => {
+    if (ptyMode) {
+      termsRef.current.get(activeSession.id)?.clear();
+      return;
+    }
     setSessions((prev) => prev.map((s) => (s.id === activeSession.id ? { ...s, lines: [] } : s)));
   };
 
   const handleCopyOutput = () => {
+    if (ptyMode) {
+      const term = termsRef.current.get(activeSession.id);
+      if (term) onCopyText(termBufferText(term));
+      return;
+    }
     const text = activeSession.lines.map((l) => l.text).join('\n');
     onCopyText(text);
   };
@@ -438,7 +566,24 @@ export function WorkspaceTerminal({
         </div>
       </div>
 
-      {/* Terminal buffer */}
+      {/* Terminal buffer — real PTY (xterm.js) in Tauri, simulated lines in browser */}
+      {ptyMode ? (
+        <div className="relative flex-1 min-h-0">
+          {sessions.map((s) => (
+            <div
+              key={s.id}
+              className={`absolute inset-0 ${s.id === activeSession.id ? '' : 'invisible pointer-events-none'}`}
+            >
+              <XtermSessionPane
+                sessionId={s.id}
+                shell={s.shell}
+                cwd={project.path}
+                onTerminal={handleTerminalReady}
+              />
+            </div>
+          ))}
+        </div>
+      ) : (
       <div
         className="flex-1 overflow-y-auto p-4 font-mono text-[13px] leading-relaxed space-y-1.5 cursor-text"
         onClick={() => inputRef.current?.focus()}
@@ -485,6 +630,7 @@ export function WorkspaceTerminal({
         </form>
         <div ref={bottomRef} />
       </div>
+      )}
     </div>
   );
 }

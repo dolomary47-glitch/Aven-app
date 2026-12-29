@@ -1,3 +1,5 @@
+import { invokeAven, isTauriRuntime } from './tauriBridge';
+
 const DB_NAME = 'aven_note_media_v1';
 const STORE_NAME = 'media';
 
@@ -15,6 +17,31 @@ export interface StoredMediaMeta {
 
 interface StoredMediaRecord extends StoredMediaMeta {
   blob: Blob;
+}
+
+// In the desktop app, media lives in the Rust vault
+// (<data_dir>/media + `media` table) and is served over the
+// `aven-media://` protocol — no IndexedDB, no base64 in the DOM.
+function tauriMedia(): boolean {
+  return isTauriRuntime();
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToBlob(b64: string, mimeType: string): Blob {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mimeType });
 }
 
 const urlCache = new Map<string, string>();
@@ -54,6 +81,17 @@ export async function saveNoteMedia(
     throw new Error(`"${file.name}" exceeds the ${limitLabel} ${kind} limit.`);
   }
 
+  if (tauriMedia()) {
+    const res = await invokeAven<StoredMediaMeta>('save_media_bytes', {
+      args: {
+        name: file.name,
+        kind,
+        dataBase64: await fileToBase64(file),
+      },
+    });
+    return res;
+  }
+
   const db = await openMediaDb();
   const id = makeMediaId();
   const record: StoredMediaRecord = {
@@ -84,6 +122,16 @@ export async function getNoteMediaUrl(id: string): Promise<string | null> {
   const cached = urlCache.get(id);
   if (cached) return cached;
 
+  if (tauriMedia()) {
+    try {
+      const url = await invokeAven<string>('get_media_url', { id });
+      urlCache.set(id, url);
+      return url;
+    } catch {
+      return null;
+    }
+  }
+
   try {
     const db = await openMediaDb();
     const record = await new Promise<StoredMediaRecord | undefined>((resolve, reject) => {
@@ -107,6 +155,14 @@ export async function deleteNoteMedia(id: string): Promise<void> {
     URL.revokeObjectURL(cached);
     urlCache.delete(id);
   }
+  if (tauriMedia()) {
+    try {
+      await invokeAven('delete_media', { id });
+    } catch {
+      // ignore cleanup failures
+    }
+    return;
+  }
   try {
     const db = await openMediaDb();
     await new Promise<void>((resolve, reject) => {
@@ -121,6 +177,22 @@ export async function deleteNoteMedia(id: string): Promise<void> {
 }
 
 export async function getNoteMediaBlob(id: string): Promise<{ blob: Blob; mimeType: string; name: string } | null> {
+  if (tauriMedia()) {
+    try {
+      const res = await invokeAven<{
+        name: string;
+        mimeType: string;
+        dataBase64: string;
+      }>('read_media_bytes', { id });
+      return {
+        blob: base64ToBlob(res.dataBase64, res.mimeType),
+        mimeType: res.mimeType,
+        name: res.name,
+      };
+    } catch {
+      return null;
+    }
+  }
   try {
     const db = await openMediaDb();
     const record = await new Promise<StoredMediaRecord | undefined>((resolve, reject) => {
@@ -141,6 +213,14 @@ export async function clearAllNoteMedia(): Promise<void> {
     URL.revokeObjectURL(url);
   }
   urlCache.clear();
+  if (tauriMedia()) {
+    try {
+      await invokeAven('clear_all_media');
+    } catch {
+      // ignore cleanup failures
+    }
+    return;
+  }
   try {
     const db = await openMediaDb();
     await new Promise<void>((resolve, reject) => {

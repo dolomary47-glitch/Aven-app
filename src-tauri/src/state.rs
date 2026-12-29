@@ -3,6 +3,8 @@
 use crate::db::{self, Db};
 use crate::error::AvenError;
 use crate::platform;
+use crate::pty::PtySession;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
@@ -43,6 +45,8 @@ pub struct AppState {
     /// `Arc` so commands can clone it into `spawn_blocking` workers.
     pub watcher:
         Arc<Mutex<Option<notify_debouncer_mini::Debouncer<notify::RecommendedWatcher>>>>,
+    /// Live PTY sessions keyed by frontend session id.
+    pub terminals: Arc<Mutex<HashMap<String, PtySession>>>,
     #[allow(dead_code)] // used by event-emitting commands in later phases
     pub app_handle: AppHandle,
 }
@@ -60,8 +64,14 @@ impl AppState {
             dirs,
             db,
             watcher: Arc::new(Mutex::new(None)),
+            terminals: Arc::new(Mutex::new(HashMap::new())),
             app_handle: app.clone(),
         })
+    }
+
+    /// Clone of the PTY session map for use inside `spawn_blocking`.
+    pub fn terminals_arc(&self) -> Arc<Mutex<HashMap<String, PtySession>>> {
+        self.terminals.clone()
     }
 
     /// Ordered teardown run on `RunEvent::Exit`. Everything here must be
@@ -72,6 +82,12 @@ impl AppState {
         if let Ok(mut guard) = self.watcher.lock() {
             *guard = None;
         }
-        // Phase 4+: kill PTY sessions; Phase 1 store: flush + checkpoint.
+        // Kill every PTY child before the process exits.
+        if let Ok(mut terms) = self.terminals.lock() {
+            for (_, session) in terms.drain() {
+                session.kill();
+            }
+        }
+        // Phase 1 store: SQLite checkpoint/flush lands here.
     }
 }

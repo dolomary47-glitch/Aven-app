@@ -68,7 +68,7 @@ interface ProjectWorkspaceProps {
   onUpdateNote: (noteId: string, patch: Partial<ProjectNote>) => void;
   onDeleteNote: (noteId: string) => void;
   onGitInit: () => void;
-  onGitToggleStage: (path: string) => void;
+  onGitToggleStage: (path: string, staged: boolean) => void;
   onGitStageAll: () => void;
   onGitUnstageAll: () => void;
   onGitCommit: (message: string) => void;

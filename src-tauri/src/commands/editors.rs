@@ -93,7 +93,7 @@ fn fs_metadata(path: &Path) -> std::io::Result<std::fs::Metadata> {
 
 /// Search `PATH` for an executable named `cmd`. On Windows also tries
 /// `PATHEXT` suffixes and `where`-style resolution.
-fn find_on_path(cmd: &str) -> Option<PathBuf> {
+pub(crate) fn find_on_path(cmd: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     let exts: Vec<String> = if cfg!(windows) {
         std::env::var("PATHEXT")

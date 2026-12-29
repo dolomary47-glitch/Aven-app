@@ -22,9 +22,11 @@ for UI development.
   file contents on demand, watches for external changes, and keeps `.aven/`
   project metadata in sync
 - **Real Git (desktop)** — status, staging, diffs, commits, branches, and
-  history via libgit2 (`git2`), no `git` binary required
+  history via the real `git` CLI (SSH agent, GPG signing, credential
+  helpers and `.gitconfig` all respected)
 - **Real terminal (desktop)** — native PTY sessions with your shell
-  (zsh / bash / fish / pwsh), cwd tracking, and scrollback
+  (zsh / bash / fish / pwsh) rendered through xterm.js, with cwd
+  tracking and scrollback
 - **Encrypted workspace archives** — export/import the whole workspace as a
   PIN-protected `.aven` archive (PBKDF2 + AES-256-GCM)
 - **Notes with media** — rich notes supporting images and video, stored
@@ -42,8 +44,8 @@ for UI development.
 | Frontend | React 19, TypeScript, Vite 8, Tailwind CSS 4, Video.js 8 |
 | Desktop  | Tauri 2.13, Rust (stable) |
 | Storage  | SQLite (`rusqlite`) for metadata; filesystem for projects & media |
-| Git      | `git2` (libgit2) |
-| Terminal | `portable-pty` |
+| Git      | `git` CLI via `std::process::Command` |
+| Terminal | `portable-pty` + `@xterm/xterm` |
 | Plugins  | `tauri-plugin-updater`, `tauri-plugin-single-instance`, `tauri-plugin-window-state` |
 
 ## Project layout
@@ -109,9 +111,20 @@ projects live wherever you choose (default `~/Projects`).
       tree scans, lazy `read_file_text`, atomic writes, entry CRUD with
       trash, project scaffolding/import, native dialogs, `notify`
       watcher emitting `aven://fs-changed`, `.aven/` disk sync)
-- [ ] Phase 4 — Real Git via `git2`
-- [ ] Phase 5 — Real PTY terminal
-- [~] Phase 6 — Archive/media/editor services (real archive/restore and
-      cross-platform editor detection/launch done; media storage pending)
-- [ ] Phase 7 — Hardening & cross-platform packaging
+- [x] Phase 4 — Real archive/restore (OS archive dir, prune-list with
+      hard-blocked `.git`, EXDEV copy fallback, progress events, SQLite
+      metadata round-trip)
+- [x] Phase 5 — Cross-platform editor detection & launching (concurrent
+      probes, OS-specific paths incl. Snap/Flatpak, terminal-editor
+      routing, argv-only spawning)
+- [x] Phase 6 — Real PTY terminal (`portable-pty` sessions, xterm.js UI,
+      `aven://pty-out` streaming) + real Git via `git` CLI (status,
+      stage/unstage, commit, branches, log, bounded diff)
+- [x] Phase 7 — On-disk media vault (`<data_dir>/media/` + `media`
+      table, `aven-media://` protocol with HTTP Range for video seeking,
+      magic-byte validation) + encrypted `Workspace.aven` export/import
+      (AES-256-GCM, PBKDF2 150k, gzip, `.git`-safe pruning, native save/
+      open dialogs, progress events)
+- [ ] Phase 8 — Hardening & cross-platform packaging (CI builds,
+      updater, final QA)
 

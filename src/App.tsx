@@ -14,6 +14,7 @@ import {
   WorkspaceSection,
 } from './types/aven';
 import {
+  cancelPendingSave,
   createEmptyStore,
   deleteNode,
   flattenFileMap,
@@ -70,6 +71,7 @@ import {
   deleteProjectEntry,
   fsErrorMessage,
   importExistingFolder,
+  pickFileDialog,
   readProjectFile,
   renameProjectEntry,
   revealInFileManager,
@@ -83,6 +85,22 @@ import {
   writeProjectFile,
 } from './services/fsBridge';
 import type { ArchivePreview, FsChangedPayload } from './services/fsBridge';
+import {
+  gitCommit,
+  gitCreateBranch,
+  gitInit,
+  gitStage,
+  gitStageAll,
+  gitStatus,
+  gitSwitchBranch,
+  gitUnstage,
+  gitUnstageAll,
+} from './services/gitBridge';
+import type { GitStatusResult } from './services/gitBridge';
+import {
+  exportWorkspaceArchiveRust,
+  importWorkspaceArchiveRust,
+} from './services/backupBridge';
 import { launchEditor } from './services/editorBridge';
 import { resolveEditorsForOS } from './data/editors';
 import { Sidebar } from './components/layout/Sidebar';
@@ -188,6 +206,7 @@ export default function App() {
     mode: 'export' | 'import';
     fileName?: string;
     buffer?: ArrayBuffer;
+    filePath?: string;
   } | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
@@ -794,6 +813,7 @@ export default function App() {
                 archivedReclaimedBytes: undefined,
                 files,
               }));
+              void refreshGitState(project.id);
               logActivity({
                 projectId: project.id,
                 projectName: project.name,
@@ -1148,6 +1168,42 @@ export default function App() {
     store.settings.monitorExternalChanges,
   ]);
 
+  // --- Real Git integration (Tauri) --------------------------------------
+  // `git_status` returns the full GitState-shaped payload; apply it
+  // verbatim so WorkspaceGit always reflects the real repository.
+
+  const applyGitState = useCallback(
+    (projectId: string, res: GitStatusResult) => {
+      updateProject(projectId, (p) => ({
+        ...p,
+        git: {
+          ...p.git,
+          initialized: Boolean(res.isRepo),
+          branch: res.branch || p.git.branch,
+          branches: res.branches.length > 0 ? res.branches : p.git.branches,
+          changes: res.changes ?? [],
+          commits: res.commits ?? [],
+          lastCommittedSnapshot: {},
+        },
+      }));
+    },
+    [updateProject]
+  );
+
+  const refreshGitState = useCallback(
+    async (projectId: string) => {
+      if (!isDesktopRuntime) return;
+      const proj = projectsRef.current.find((p) => p.id === projectId);
+      if (!proj?.path) return;
+      try {
+        applyGitState(projectId, await gitStatus(proj.path));
+      } catch {
+        // git missing or repo unreadable — keep the last known state.
+      }
+    },
+    [isDesktopRuntime, applyGitState]
+  );
+
   // React to `aven://fs-changed`: rescan the tree, then reload content
   // for changed files that were already open (loaded). Dirty editor
   // buffers are untouched — the existing dirty flag surfaces conflicts.
@@ -1176,8 +1232,9 @@ export default function App() {
           // Deleted or unreadable — the rescan already reflects it.
         }
       }
+      void refreshGitState(proj.id);
     },
-    [refreshProjectTree, updateProject]
+    [refreshProjectTree, updateProject, refreshGitState]
   );
 
   useEffect(() => {
@@ -1193,6 +1250,26 @@ export default function App() {
       .catch(() => {});
     return () => unlisten?.();
   }, [isDesktopRuntime, handleFsChanged]);
+
+  // Refresh Git state whenever the active project (or its path) changes.
+  useEffect(() => {
+    if (activeProject?.id) void refreshGitState(activeProject.id);
+  }, [activeProject?.id, activeProject?.path, refreshGitState]);
+
+  // Run a git command, apply the returned state, surface errors as toasts.
+  const runGitOp = useCallback(
+    async (projectId: string, op: () => Promise<GitStatusResult>) => {
+      try {
+        const res = await op();
+        applyGitState(projectId, res);
+        return res;
+      } catch (err) {
+        notify('Git operation failed', fsErrorMessage(err), 'error');
+        return null;
+      }
+    },
+    [applyGitState, notify]
+  );
 
   // Lazy-load a file's text content when opened in the editor (Tauri).
   const handleLoadFileContent = useCallback(
@@ -1292,7 +1369,21 @@ export default function App() {
   }, []);
 
   const handleSelectImportArchive = useCallback(
-    async (file: File) => {
+    async (file: File | null) => {
+      if (isDesktopRuntime) {
+        // Native picker → Rust decrypts the file directly; no need to
+        // slurp a potentially-large archive into the webview.
+        const path = await pickFileDialog().catch(() => null);
+        if (!path) return;
+        setPinError(null);
+        setPinModal({
+          mode: 'import',
+          fileName: path.split('/').pop() ?? 'Workspace.aven',
+          filePath: path,
+        });
+        return;
+      }
+      if (!file) return;
       try {
         const buffer = await file.arrayBuffer();
         if (!hasAvenMagic(buffer)) {
@@ -1309,7 +1400,7 @@ export default function App() {
         notify('Import failed', 'Could not read the selected file.', 'error');
       }
     },
-    [notify]
+    [isDesktopRuntime, notify]
   );
 
   const handlePinModalSubmit = useCallback(
@@ -1319,6 +1410,22 @@ export default function App() {
       setPinError(null);
       try {
         if (pinModal.mode === 'export') {
+          if (isDesktopRuntime) {
+            const result = await exportWorkspaceArchiveRust(pin);
+            if (result.cancelled) {
+              setPinModal(null);
+              return;
+            }
+            setPinModal(null);
+            notify(
+              'Workspace.aven exported',
+              result.removedDirsCount > 0
+                ? `Encrypted with your 4-digit code. Excluded ${result.removedDirsCount} build folder(s) (${formatBytes(result.reclaimedBytes)}); kept .git.`
+                : 'Compressed and encrypted with your 4-digit code.',
+              'success'
+            );
+            return;
+          }
           const result = await exportWorkspaceArchive(store, pin);
           triggerBlobDownload(result.blob, result.fileName);
           setPinModal(null);
@@ -1327,6 +1434,21 @@ export default function App() {
             result.removedDirsCount > 0
               ? `Encrypted with your 4-digit code. Excluded ${result.removedDirsCount} build folder(s) (${formatBytes(result.reclaimedBytes)}); kept .git.`
               : 'Compressed and encrypted with your 4-digit code.',
+            'success'
+          );
+        } else if (isDesktopRuntime && pinModal.filePath) {
+          // Drop any pending debounced save of the OLD state first —
+          // it must not land after the archive commit.
+          cancelPendingSave();
+          const imported = await importWorkspaceArchiveRust(pinModal.filePath, pin);
+          const fresh = await loadStoreAsync();
+          setStore(fresh);
+          setActiveProjectId(null);
+          setSection('home');
+          setPinModal(null);
+          notify(
+            'Workspace restored',
+            `Loaded ${imported.projectCount} project(s), ${imported.draftCount} draft(s) and ${imported.mediaCount} media file(s).`,
             'success'
           );
         } else if (pinModal.buffer) {
@@ -1354,11 +1476,11 @@ export default function App() {
           );
         }
       } catch (err) {
-        if (err instanceof InvalidPinError) {
-          setPinError(err.message);
-        } else {
-          setPinError(err instanceof Error ? err.message : 'Operation failed.');
-        }
+        // Tauri rejections arrive as { code, message } (AvenError);
+        // browser path throws InvalidPinError. Both surface inline in
+        // the PIN modal so the user can retry or cancel.
+        const e = err as { code?: string; message?: string };
+        setPinError(e?.message ?? (err instanceof Error ? err.message : 'Operation failed.'));
       } finally {
         setPinBusy(false);
       }
@@ -1516,6 +1638,7 @@ export default function App() {
                       target: filePath,
                     });
                     notify('File saved', filePath, 'success');
+                    void refreshGitState(activeProject.id);
                   } catch (err) {
                     notify('Save failed', fsErrorMessage(err), 'error');
                   }
@@ -1534,6 +1657,7 @@ export default function App() {
                   try {
                     await renameProjectEntry(activeProject.path, targetPath, newName);
                     await refreshProjectTree(activeProject.id);
+                    void refreshGitState(activeProject.id);
                     logActivity({
                       projectId: activeProject.id,
                       projectName: activeProject.name,
@@ -1558,6 +1682,7 @@ export default function App() {
                   try {
                     await deleteProjectEntry(activeProject.path, targetPath, true);
                     await refreshProjectTree(activeProject.id);
+                    void refreshGitState(activeProject.id);
                     logActivity({
                       projectId: activeProject.id,
                       projectName: activeProject.name,
@@ -1698,7 +1823,21 @@ export default function App() {
                   notes: p.notes.filter((n) => n.id !== noteId),
                 }));
               }}
-              onGitInit={() => {
+              onGitInit={async () => {
+                if (isDesktopRuntime && activeProject.path) {
+                  const res = await runGitOp(activeProject.id, () => gitInit(activeProject.path));
+                  if (res) {
+                    logActivity({
+                      projectId: activeProject.id,
+                      projectName: activeProject.name,
+                      category: 'git',
+                      action: 'initialized repository',
+                      target: res.branch || 'main',
+                    });
+                    notify('Git initialized', `${activeProject.name} on branch ${res.branch || 'main'}`, 'success');
+                  }
+                  return;
+                }
                 updateProject(activeProject.id, (p) => {
                   const snapshot: Record<string, string> = {};
                   const changes = reconcileGitChanges(p.files, snapshot, []);
@@ -1723,7 +1862,13 @@ export default function App() {
                 });
                 notify('Git initialized', `${activeProject.name} on branch main`, 'success');
               }}
-              onGitToggleStage={(path) => {
+              onGitToggleStage={(path, staged) => {
+                if (isDesktopRuntime && activeProject.path) {
+                  void runGitOp(activeProject.id, () =>
+                    staged ? gitUnstage(activeProject.path, [path]) : gitStage(activeProject.path, [path])
+                  );
+                  return;
+                }
                 updateProject(activeProject.id, (p) => ({
                   ...p,
                   git: {
@@ -1733,18 +1878,48 @@ export default function App() {
                 }));
               }}
               onGitStageAll={() => {
+                if (isDesktopRuntime && activeProject.path) {
+                  void runGitOp(activeProject.id, () => gitStageAll(activeProject.path));
+                  return;
+                }
                 updateProject(activeProject.id, (p) => ({
                   ...p,
                   git: { ...p.git, changes: p.git.changes.map((c) => ({ ...c, staged: true })) },
                 }));
               }}
               onGitUnstageAll={() => {
+                if (isDesktopRuntime && activeProject.path) {
+                  void runGitOp(activeProject.id, () => gitUnstageAll(activeProject.path));
+                  return;
+                }
                 updateProject(activeProject.id, (p) => ({
                   ...p,
                   git: { ...p.git, changes: p.git.changes.map((c) => ({ ...c, staged: false })) },
                 }));
               }}
-              onGitCommit={(message) => {
+              onGitCommit={async (message) => {
+                if (isDesktopRuntime && activeProject.path) {
+                  const res = await runGitOp(activeProject.id, () =>
+                    gitCommit(activeProject.path, message)
+                  );
+                  if (res) {
+                    const head = res.commits[0];
+                    logActivity({
+                      projectId: activeProject.id,
+                      projectName: activeProject.name,
+                      category: 'git',
+                      action: 'committed',
+                      target: head?.hash ?? '',
+                      detail: message,
+                    });
+                    notify(
+                      'Commit created',
+                      `${(head?.hash ?? '').slice(0, 7)} · ${message}`,
+                      'success'
+                    );
+                  }
+                  return;
+                }
                 const staged = activeProject.git.changes.filter((c) => c.staged);
                 if (staged.length === 0) return;
                 const hash = Math.random().toString(16).slice(2, 9);
@@ -1799,10 +1974,35 @@ export default function App() {
                 notify('Commit created', `${hash} · ${message}`, 'success');
               }}
               onGitSwitchBranch={(branch) => {
+                if (isDesktopRuntime && activeProject.path) {
+                  void runGitOp(activeProject.id, () => gitSwitchBranch(activeProject.path, branch)).then(
+                    (res) => {
+                      if (res) notify('Switched branch', res.branch || branch, 'info');
+                    }
+                  );
+                  return;
+                }
                 updateProject(activeProject.id, (p) => ({ ...p, git: { ...p.git, branch } }));
                 notify('Switched branch', branch, 'info');
               }}
               onGitCreateBranch={(name) => {
+                if (isDesktopRuntime && activeProject.path) {
+                  void runGitOp(activeProject.id, () => gitCreateBranch(activeProject.path, name)).then(
+                    (res) => {
+                      if (res) {
+                        logActivity({
+                          projectId: activeProject.id,
+                          projectName: activeProject.name,
+                          category: 'git',
+                          action: 'created branch',
+                          target: name,
+                        });
+                        notify('Branch created', res.branch || name, 'success');
+                      }
+                    }
+                  );
+                  return;
+                }
                 updateProject(activeProject.id, (p) => ({
                   ...p,
                   git: {

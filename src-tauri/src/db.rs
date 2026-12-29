@@ -94,6 +94,20 @@ const MIGRATIONS: &[(&str, &str)] = &[(
     CREATE INDEX idx_activities_time ON activities(timestamp DESC);
     CREATE INDEX idx_activities_project ON activities(project_id, timestamp DESC);
     "#,
+),
+(
+    "0002_media_vault",
+    r#"
+    CREATE TABLE media (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL DEFAULT '',
+        mime_type TEXT NOT NULL DEFAULT '',
+        size INTEGER NOT NULL DEFAULT 0,
+        kind TEXT NOT NULL DEFAULT 'image',
+        ext TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT ''
+    );
+    "#,
 )];
 
 /// Opens (creating if needed) the AVEN database at `path`, enables WAL +
@@ -339,7 +353,8 @@ pub fn save_state(conn: &mut Connection, state: &Value) -> Result<(), AvenError>
     // settings: single JSON document row
     let settings = state.get("settings").cloned().unwrap_or_else(|| json!({}));
     tx.execute(
-        "INSERT INTO settings(id, data_json) VALUES(1, ?1)",
+        "INSERT INTO settings(id, data_json) VALUES(1, ?1)
+         ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
         params![settings.to_string()],
     )?;
 
@@ -731,7 +746,8 @@ pub fn reset_workspace(conn: &mut Connection, media_dir: Option<&Path>) -> Resul
              DELETE FROM drafts;
              DELETE FROM activities;
              DELETE FROM settings;
-             DELETE FROM ui_state;",
+             DELETE FROM ui_state;
+             DELETE FROM media;",
         )?;
         tx.commit()?;
     }
@@ -746,6 +762,68 @@ pub fn reset_workspace(conn: &mut Connection, media_dir: Option<&Path>) -> Resul
             }
         }
     }
+    Ok(())
+}
+
+// ── Media vault rows ───────────────────────────────────────────────────
+
+/// One row of the `media` table — metadata for a file in the media vault.
+#[derive(Debug, Clone)]
+pub struct MediaRow {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub size: i64,
+    pub kind: String,
+    pub ext: String,
+    pub created_at: String,
+}
+
+fn media_row_from(r: &rusqlite::Row) -> rusqlite::Result<MediaRow> {
+    Ok(MediaRow {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        mime_type: r.get(2)?,
+        size: r.get(3)?,
+        kind: r.get(4)?,
+        ext: r.get(5)?,
+        created_at: r.get(6)?,
+    })
+}
+
+const MEDIA_COLS: &str = "id, name, mime_type, size, kind, ext, created_at";
+
+pub fn media_insert(conn: &Connection, m: &MediaRow) -> Result<(), AvenError> {
+    conn.execute(
+        "INSERT INTO media(id, name, mime_type, size, kind, ext, created_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, mime_type=excluded.mime_type,
+             size=excluded.size, kind=excluded.kind, ext=excluded.ext, created_at=excluded.created_at",
+        params![m.id, m.name, m.mime_type, m.size, m.kind, m.ext, m.created_at],
+    )?;
+    Ok(())
+}
+
+pub fn media_get(conn: &Connection, id: &str) -> Result<Option<MediaRow>, AvenError> {
+    let mut stmt = conn.prepare(&format!("SELECT {MEDIA_COLS} FROM media WHERE id = ?1"))?;
+    let mut rows = stmt.query_map(params![id], media_row_from)?;
+    Ok(rows.next().transpose()?)
+}
+
+pub fn media_delete(conn: &Connection, id: &str) -> Result<(), AvenError> {
+    conn.execute("DELETE FROM media WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+#[allow(dead_code)] // used by diagnostics/future admin views
+pub fn media_list(conn: &Connection) -> Result<Vec<MediaRow>, AvenError> {
+    let mut stmt = conn.prepare(&format!("SELECT {MEDIA_COLS} FROM media ORDER BY created_at ASC"))?;
+    let rows = stmt.query_map([], media_row_from)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn media_clear(conn: &Connection) -> Result<(), AvenError> {
+    conn.execute("DELETE FROM media", [])?;
     Ok(())
 }
 

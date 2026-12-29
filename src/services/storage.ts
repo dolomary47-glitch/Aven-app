@@ -151,6 +151,19 @@ function armFlushListener() {
   });
 }
 
+/**
+ * Drop any queued debounced SQLite write without flushing it. Used by
+ * workspace import: a pending save of the OLD state must not land after
+ * the archive commit and clobber the freshly imported data.
+ */
+export function cancelPendingSave(): void {
+  if (tauriSaveTimer) {
+    clearTimeout(tauriSaveTimer);
+    tauriSaveTimer = null;
+  }
+  tauriSavePending = null;
+}
+
 export function saveStore(state: AvenStoreState): void {
   if (isTauriRuntime()) {
     // Debounce high-frequency writes (typing, drags, toggles) into one

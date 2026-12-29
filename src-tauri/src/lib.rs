@@ -10,7 +10,9 @@ mod commands;
 mod db;
 mod error;
 mod fsops;
+mod mediaops;
 mod platform;
+mod pty;
 mod state;
 
 use state::AppState;
@@ -66,6 +68,9 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // Media vault streaming: aven-media://localhost/<id> →
+        // <data_dir>/media/<id>.<ext> with HTTP Range support.
+        .register_uri_scheme_protocol("aven-media", commands::media::media_protocol)
         .setup(|app| {
             let state = AppState::new(app.handle())?;
             app.manage(state);
@@ -126,6 +131,30 @@ pub fn run() {
             commands::archive::restore_project,
             commands::editors::detect_installed_editors,
             commands::editors::launch_editor,
+            commands::terminal::pty_spawn,
+            commands::terminal::pty_write,
+            commands::terminal::pty_resize,
+            commands::terminal::pty_close,
+            commands::git::git_status,
+            commands::git::git_init,
+            commands::git::git_stage,
+            commands::git::git_unstage,
+            commands::git::git_stage_all,
+            commands::git::git_unstage_all,
+            commands::git::git_commit,
+            commands::git::git_branches,
+            commands::git::git_switch_branch,
+            commands::git::git_create_branch,
+            commands::git::git_log,
+            commands::git::git_diff,
+            commands::media::save_media_bytes,
+            commands::media::save_media_from_path,
+            commands::media::read_media_bytes,
+            commands::media::delete_media,
+            commands::media::get_media_url,
+            commands::media::clear_all_media,
+            commands::backup::export_workspace_archive,
+            commands::backup::import_workspace_archive,
         ])
         .build(tauri::generate_context!())
         .expect("error while building AVEN");

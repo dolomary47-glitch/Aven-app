@@ -18,7 +18,7 @@ import { AvenSelect } from '../common/AvenSelect';
 interface WorkspaceGitProps {
   project: Project;
   onInitRepo: () => void;
-  onToggleStage: (path: string) => void;
+  onToggleStage: (path: string, staged: boolean) => void;
   onStageAll: () => void;
   onUnstageAll: () => void;
   onCommit: (message: string) => void;
@@ -420,7 +420,7 @@ export function WorkspaceGit({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onToggleStage(chg.path);
+              onToggleStage(chg.path, chg.staged);
             }}
             title={chg.staged ? 'Unstage file' : 'Stage file'}
             aria-label={chg.staged ? `Unstage ${chg.path}` : `Stage ${chg.path}`}
@@ -897,7 +897,7 @@ export function WorkspaceGit({
               currentContent={activeWorkingChange.currentContent ?? ''}
               diffMode={diffMode}
               staged={activeWorkingChange.staged}
-              onToggleStage={() => onToggleStage(activeWorkingChange.path)}
+              onToggleStage={() => onToggleStage(activeWorkingChange.path, activeWorkingChange.staged)}
             />
           ) : activeCommit ? (
             <>
