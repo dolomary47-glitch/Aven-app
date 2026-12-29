@@ -38,6 +38,7 @@ import { syncAvenDirectory } from './services/generationEngine';
 import {
   adaptPathToOS,
   getArchivedProjectPath,
+  getDefaultProjectDir,
   getDefaultShellForOS,
   getEffectiveOS,
   joinOsPath,
@@ -48,6 +49,7 @@ import {
   deleteNoteMedia,
   getNoteMediaUrl,
   saveNoteMedia,
+  saveNoteMediaFromPath,
 } from './services/noteMedia';
 import {
   decryptWorkspaceArchive,
@@ -101,6 +103,7 @@ import {
   exportWorkspaceArchiveRust,
   importWorkspaceArchiveRust,
 } from './services/backupBridge';
+import { getSystemProfile } from './services/systemBridge';
 import { launchEditor } from './services/editorBridge';
 import { resolveEditorsForOS } from './data/editors';
 import { Sidebar } from './components/layout/Sidebar';
@@ -328,6 +331,39 @@ export default function App() {
     () => getEffectiveOS(store.settings.osPathProfile),
     [store.settings.osPathProfile]
   );
+
+  // Tauri: swap placeholder account defaults for the real OS profile.
+  // `userName` ships as 'dev' and `defaultProjectDir` as
+  // /home/dev/Projects — once, after hydration, rewrite them to the
+  // actual account (e.g. /home/marydolo/Projects) — but ONLY when the
+  // stored value still equals the untouched auto-default, so a
+  // user-customized directory is never clobbered.
+  const systemProfileApplied = useRef(false);
+  useEffect(() => {
+    if (!isDesktopRuntime || !storeReady || systemProfileApplied.current) return;
+    systemProfileApplied.current = true;
+    void getSystemProfile().then((profile) => {
+      if (!profile?.userName) return;
+      setStore((prev) => {
+        const s = prev.settings;
+        const storedUser = s.userName || 'dev';
+        const realUser = profile.userName;
+        if (storedUser === realUser) return prev;
+        const isDefaultDir =
+          s.defaultProjectDir === getDefaultProjectDir(effectiveOs, storedUser);
+        return {
+          ...prev,
+          settings: {
+            ...s,
+            userName: realUser,
+            ...(isDefaultDir
+              ? { defaultProjectDir: getDefaultProjectDir(effectiveOs, realUser) }
+              : {}),
+          },
+        };
+      });
+    });
+  }, [isDesktopRuntime, storeReady, effectiveOs]);
 
   const defaultEditor = useMemo(
     () =>
@@ -1329,14 +1365,19 @@ export default function App() {
   );
 
   const handleSetBackgroundImage = useCallback(
-    async (file: File) => {
-      if (!file.type.startsWith('image/')) {
+    async (file: File | string) => {
+      // `string` = absolute path picked via the native dialog (Tauri);
+      // `File` = browser <input type=file> fallback.
+      if (typeof file !== 'string' && !file.type.startsWith('image/')) {
         notify('Unsupported file', 'Please choose an image file (PNG, JPG, WebP, etc.).', 'error');
         return;
       }
       try {
         const previousId = store.settings.backgroundImageId;
-        const meta = await saveNoteMedia(file, 'image');
+        const meta =
+          typeof file === 'string'
+            ? await saveNoteMediaFromPath(file, 'image')
+            : await saveNoteMedia(file, 'image');
         handleUpdateSettings({
           backgroundImageId: meta.id,
           backgroundPresetId: undefined,
@@ -1347,11 +1388,7 @@ export default function App() {
         }
         notify('Background updated', 'Applied blurred cover backdrop across AVEN.', 'success');
       } catch (err) {
-        notify(
-          'Could not set background',
-          err instanceof Error ? err.message : 'Failed to store image.',
-          'error'
-        );
+        notify('Could not set background', fsErrorMessage(err), 'error');
       }
     },
     [store.settings.backgroundImageId, store.settings.backgroundBlur, handleUpdateSettings, notify]

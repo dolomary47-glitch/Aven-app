@@ -109,6 +109,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::window::window_ready,
             commands::window::get_window_state,
+            commands::system::get_system_profile,
             commands::store::load_workspace_state,
             commands::store::save_workspace_state,
             commands::store::import_legacy_store,
@@ -127,6 +128,7 @@ pub fn run() {
             commands::store::reset_workspace_to_empty,
             commands::fs::pick_folder_dialog,
             commands::fs::pick_file_dialog,
+            commands::fs::pick_image_dialog,
             commands::fs::list_project_tree,
             commands::fs::read_file_text,
             commands::fs::write_file_atomic,

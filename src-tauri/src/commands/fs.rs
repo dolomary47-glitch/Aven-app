@@ -56,6 +56,24 @@ pub async fn pick_file_dialog() -> Result<Option<String>, AvenError> {
     .await
 }
 
+/// Image-only variant for the background-image picker — extensions match
+/// exactly what `mediaops::sniff_media` accepts, so the dialog can't
+/// offer files the vault would reject.
+#[tauri::command]
+pub async fn pick_image_dialog() -> Result<Option<String>, AvenError> {
+    run_fs(|| {
+        Ok(tinyfiledialogs::open_file_dialog(
+            "Select image",
+            "",
+            Some((
+                &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"],
+                "Image files",
+            )),
+        ))
+    })
+    .await
+}
+
 // ── Tree scan ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]

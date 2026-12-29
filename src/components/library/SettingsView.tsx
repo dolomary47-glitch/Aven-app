@@ -53,6 +53,7 @@ import { APP_VERSION, APP_WEBSITE_URL, AppUpdateInfo } from '../../services/upda
 import { WALLPAPER_PRESETS } from '../../data/wallpapers';
 import { isTauriRuntime } from '../../services/tauriBridge';
 import { detectInstalledEditors } from '../../services/editorBridge';
+import { pickFolderDialog, pickImageDialog } from '../../services/fsBridge';
 
 type SettingsTab =
   | 'general'
@@ -71,7 +72,7 @@ interface SettingsViewProps {
   availableUpdate?: AppUpdateInfo | null;
   installingUpdate?: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onSetBackgroundImage: (file: File) => void;
+  onSetBackgroundImage: (file: File | string) => void;
   onSelectBackgroundPreset: (presetId: string) => void;
   onRemoveBackgroundImage: () => void;
   onInstallUpdate?: () => void;
@@ -253,6 +254,25 @@ export function SettingsView({
     e.target.value = '';
   };
 
+  // Native file picker — same dialog family as project folder picking.
+  const handleBackgroundBrowse = async () => {
+    try {
+      const path = await pickImageDialog();
+      if (path) onSetBackgroundImage(path);
+    } catch {
+      // Dialog dismissed or unavailable — nothing to do.
+    }
+  };
+
+  const handleDefaultDirBrowse = async () => {
+    try {
+      const path = await pickFolderDialog();
+      if (path) onUpdateSettings({ defaultProjectDir: path });
+    } catch {
+      // Dialog dismissed or unavailable — nothing to do.
+    }
+  };
+
   const blurPx = settings.backgroundBlur ?? 24;
 
   return (
@@ -415,16 +435,27 @@ export function SettingsView({
                         Remove
                       </button>
                     )}
-                    <label className="aven-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer whitespace-nowrap">
-                      <ImagePlus className="h-3.5 w-3.5" />
-                      {settings.backgroundImageId ? 'Change upload' : 'Upload image'}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleBackgroundFilePick}
-                        className="hidden"
-                      />
-                    </label>
+                    {isTauriRuntime() ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleBackgroundBrowse()}
+                        className="aven-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] whitespace-nowrap"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        {settings.backgroundImageId ? 'Change upload' : 'Upload image'}
+                      </button>
+                    ) : (
+                      <label className="aven-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer whitespace-nowrap">
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        {settings.backgroundImageId ? 'Change upload' : 'Upload image'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleBackgroundFilePick}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
                   </div>
                 </div>
 
@@ -533,12 +564,23 @@ export function SettingsView({
                     Use {formatOsLabel(effectiveOs)} default
                   </button>
                 </div>
-                <input
-                  type="text"
-                  value={settings.defaultProjectDir}
-                  onChange={(e) => onUpdateSettings({ defaultProjectDir: e.target.value })}
-                  className="w-full px-3 py-2 text-sm font-mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={settings.defaultProjectDir}
+                    onChange={(e) => onUpdateSettings({ defaultProjectDir: e.target.value })}
+                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                  {isTauriRuntime() && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDefaultDirBrowse()}
+                      className="aven-press shrink-0 px-3.5 py-2 text-xs font-medium rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] whitespace-nowrap"
+                    >
+                      Browse…
+                    </button>
+                  )}
+                </div>
                 <p className="text-xs text-[var(--text-muted)]">
                   Pre-filled as the target location when creating or importing a project on {formatOsLabel(effectiveOs)}.
                 </p>

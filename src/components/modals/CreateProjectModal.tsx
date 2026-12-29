@@ -4,6 +4,8 @@ import { HostOS, Project, ProjectType, TemplateId } from '../../types/aven';
 import { ACCENT_SWATCHES, PROJECT_TEMPLATES } from '../../data/templates';
 import { flattenFileMap, joinPath, makeId, slugify } from '../../services/storage';
 import { getDefaultProjectDir } from '../../services/platform';
+import { isTauriRuntime } from '../../services/tauriBridge';
+import { pickFolderDialog } from '../../services/fsBridge';
 import { ProjectGlyph } from '../common/BrandMark';
 import { AvenSelect } from '../common/AvenSelect';
 
@@ -66,6 +68,18 @@ export function CreateProjectModal({ open, defaultProjectDir, effectiveOs, onClo
     if (tpl) {
       setType(tpl.defaultType);
       setTechInput(tpl.technologies.join(', '));
+    }
+  };
+
+  const handleBrowseLocation = async () => {
+    try {
+      const picked = await pickFolderDialog();
+      if (picked) {
+        setLocation(picked);
+        if (error) setError('');
+      }
+    } catch {
+      // Dialog dismissed or unavailable — keep the current location.
     }
   };
 
@@ -287,6 +301,15 @@ export function CreateProjectModal({ open, defaultProjectDir, effectiveOs, onClo
                     onChange={(e) => setLocation(e.target.value)}
                     className="w-full bg-transparent text-sm font-mono text-[var(--text-primary)] focus:outline-none"
                   />
+                  {isTauriRuntime() && (
+                    <button
+                      type="button"
+                      onClick={() => void handleBrowseLocation()}
+                      className="aven-press shrink-0 px-2.5 py-1 text-[11px] font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] whitespace-nowrap"
+                    >
+                      Browse…
+                    </button>
+                  )}
                 </div>
                 <p className="mt-1.5 text-xs text-[var(--text-muted)] font-mono truncate">
                   Target path: <span className="text-[var(--text-secondary)]">{computedPath}</span>

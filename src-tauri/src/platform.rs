@@ -78,6 +78,35 @@ pub fn aven_logs_dir() -> Result<PathBuf, AvenError> {
     subdir("logs")
 }
 
+/// OS account profile used to resolve real default paths (e.g. the
+/// `~/Projects` workspace root) instead of placeholder usernames.
+#[derive(Debug, Clone)]
+pub struct SystemProfile {
+    pub os: OsKind,
+    pub user_name: String,
+    pub home_dir: String,
+}
+
+/// Best-effort account profile: `$USER`/`$USERNAME` + `dirs::home_dir`.
+/// Never fails hard — falls back to `"user"`/empty rather than blocking
+/// first-run path resolution.
+pub fn system_profile() -> SystemProfile {
+    let user_name = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "user".to_string());
+    let home_dir = dirs::home_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    SystemProfile {
+        os: detect_os(),
+        user_name,
+        home_dir,
+    }
+}
+
 /// Ensures `dir` exists, creating parents as needed.
 pub fn ensure_dir(dir: &std::path::Path) -> Result<(), AvenError> {
     std::fs::create_dir_all(dir).map_err(|e| {

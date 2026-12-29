@@ -8,6 +8,7 @@ pub mod fs;
 pub mod git;
 pub mod media;
 pub mod store;
+pub mod system;
 pub mod terminal;
 pub mod window;
 

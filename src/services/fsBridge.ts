@@ -54,6 +54,11 @@ export async function pickFileDialog(): Promise<string | null> {
   return invokeAven<string | null>('pick_file_dialog');
 }
 
+/** Native image-only picker (extensions match the media vault's sniffed formats). */
+export async function pickImageDialog(): Promise<string | null> {
+  return invokeAven<string | null>('pick_image_dialog');
+}
+
 export async function scanProjectTree(
   projectRoot: string,
   ignoredDirs: string[] = [],

@@ -118,6 +118,24 @@ export async function saveNoteMedia(
   return meta;
 }
 
+/**
+ * Ingest a media file straight from a filesystem path (native open
+ * dialog flow) — no need to read it into a `File` first. Tauri only;
+ * the Rust side sniffs magic bytes and enforces size limits.
+ */
+export async function saveNoteMediaFromPath(
+  path: string,
+  kind: 'image' | 'video',
+  name?: string
+): Promise<StoredMediaMeta> {
+  if (!tauriMedia()) {
+    throw new Error('Path-based media import is only available in the desktop app.');
+  }
+  return invokeAven<StoredMediaMeta>('save_media_from_path', {
+    args: { sourcePath: path, name: name ?? null, kind },
+  });
+}
+
 export async function getNoteMediaUrl(id: string): Promise<string | null> {
   const cached = urlCache.get(id);
   if (cached) return cached;
