@@ -28,6 +28,9 @@ pub enum AvenError {
     #[error("conflict: {0}")]
     Conflict(String),
 
+    #[error("database error: {0}")]
+    Database(#[from] rusqlite::Error),
+
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -40,6 +43,7 @@ impl AvenError {
             AvenError::NotFound(_) => "not_found",
             AvenError::InvalidInput(_) => "invalid_input",
             AvenError::Conflict(_) => "conflict",
+            AvenError::Database(_) => "database",
             AvenError::Internal(_) => "internal",
         }
     }

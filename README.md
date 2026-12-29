@@ -102,10 +102,12 @@ projects live wherever you choose (default `~/Projects`).
       capabilities, `tauriBridge` adapter
 - [x] Phase 1 — Frameless window, rounded corners, window-state
       persistence, single-instance, DPI-aware chrome events
-- [ ] Phase 2 — Real filesystem commands + file watcher
-- [ ] Phase 3 — Real Git via `git2`
-- [ ] Phase 4 — Real PTY terminal
-- [ ] Phase 5 — Archive/media/system services
-- [ ] Phase 6 — Hardening & cross-platform packaging
+- [x] Phase 2 — SQLite persistence (`rusqlite` bundled, WAL, versioned
+      migrations, normalized tables, debounced writes, legacy
+      localStorage import, `reset_workspace_to_empty`)
+- [ ] Phase 3 — Real filesystem commands + file watcher
+- [ ] Phase 4 — Real Git via `git2`
+- [ ] Phase 5 — Real PTY terminal
+- [ ] Phase 6 — Archive/media/editor services
+- [ ] Phase 7 — Hardening & cross-platform packaging
 
-Design doc: `docs/superpowers/specs/2026-12-29-aven-tauri-design.md`

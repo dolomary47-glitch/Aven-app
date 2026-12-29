@@ -1,9 +1,9 @@
 //! Shared application state, managed by Tauri and injected into commands.
 
+use crate::db::{self, Db};
 use crate::error::AvenError;
 use crate::platform;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tauri::AppHandle;
 
 /// Resolved AVEN directory layout. All paths are absolute and validated
@@ -33,11 +33,11 @@ impl AvenDirs {
 
 /// Thread-safe shared state. Grows phase by phase (SQLite connection,
 /// PTY session registry, file-watch handles land here).
-#[allow(dead_code)] // fields are consumed by command domains in later phases
 pub struct AppState {
     pub dirs: AvenDirs,
-    /// Reserved for the SQLite connection (Phase 1+).
-    pub store: Mutex<Option<()>>,
+    /// SQLite handle shared with `spawn_blocking` workers.
+    pub db: Db,
+    #[allow(dead_code)] // used by event-emitting commands in later phases
     pub app_handle: AppHandle,
 }
 
@@ -49,9 +49,10 @@ impl AppState {
         platform::ensure_dir(&dirs.media)?;
         platform::ensure_dir(&dirs.archive)?;
         platform::ensure_dir(&dirs.backups)?;
+        let db = db::open(&dirs.db)?;
         Ok(Self {
             dirs,
-            store: Mutex::new(None),
+            db,
             app_handle: app.clone(),
         })
     }

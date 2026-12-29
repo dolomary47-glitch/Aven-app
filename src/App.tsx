@@ -14,11 +14,13 @@ import {
   WorkspaceSection,
 } from './types/aven';
 import {
+  createEmptyStore,
   deleteNode,
   flattenFileMap,
   formatBytes,
   insertNode,
-  loadStore,
+  loadStoreAsync,
+  loadStoreSync,
   makeId,
   reconcileGitChanges,
   renameNode,
@@ -86,16 +88,45 @@ import { LaunchReveal } from './components/common/LaunchReveal';
 import { UpdateBanner } from './components/common/UpdateBanner';
 
 export default function App() {
+  const isDesktopRuntime = isTauriRuntime();
   const [store, setStore] = useState<AvenStoreState>(() => {
-    const loaded = loadStore();
+    // Tauri hydrates asynchronously from SQLite below; browser preview
+    // keeps its synchronous localStorage fast path.
+    const loaded = isDesktopRuntime ? createEmptyStore() : loadStoreSync();
     return {
       ...loaded,
       lastSection: loaded.settings.startupSection || loaded.lastSection || 'home',
       sidebarCollapsed: true,
     };
   });
+  const [storeReady, setStoreReady] = useState(!isDesktopRuntime);
 
   const [section, setSection] = useState<LibrarySection>(store.lastSection);
+
+  // Tauri: hydrate the workspace store from SQLite (with one-time legacy
+  // localStorage import) before revealing the window.
+  useEffect(() => {
+    if (!isDesktopRuntime) return;
+    let live = true;
+    loadStoreAsync()
+      .then((loaded) => {
+        if (!live) return;
+        const merged: AvenStoreState = {
+          ...loaded,
+          lastSection: loaded.settings.startupSection || loaded.lastSection || 'home',
+        };
+        setStore(merged);
+        setSection(merged.lastSection);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (live) setStoreReady(true);
+      });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDesktopRuntime]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceSection>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -182,10 +213,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.settings.autoCheckUpdates, showLaunch]);
 
-  // Persist to localStorage (drop-in point for Tauri SQLite commands)
+  // Persist store (localStorage in browser, debounced SQLite write in
+  // Tauri). Gated on hydration so the empty placeholder never overwrites
+  // the real database before load completes.
   useEffect(() => {
+    if (!storeReady) return;
     saveStore(store);
-  }, [store]);
+  }, [store, storeReady]);
 
   // Apply dual theme class to <html>
   useEffect(() => {
@@ -276,11 +310,6 @@ export default function App() {
       } catch {
         // keep default framed state
       }
-      try {
-        await invokeAven('window_ready');
-      } catch {
-        // window may already be visible; non-fatal
-      }
     })();
     void listen<WindowChromeState>('aven-window-state', (e) => apply(e.payload))
       .then((u) => {
@@ -289,6 +318,14 @@ export default function App() {
       .catch(() => {});
     return () => unlisten?.();
   }, []);
+
+  // Reveal the hidden native window only after the store has hydrated —
+  // prevents an empty-workspace flash on first paint. The Rust-side
+  // 15s fallback covers hydration failures.
+  useEffect(() => {
+    if (!isDesktopRuntime || !storeReady) return;
+    void invokeAven('window_ready').catch(() => {});
+  }, [isDesktopRuntime, storeReady]);
 
   useEffect(() => {
     document.documentElement.setAttribute(

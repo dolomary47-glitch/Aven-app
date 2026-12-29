@@ -7,6 +7,7 @@
 //! - `commands`  — Tauri command domains (populated phase by phase)
 
 mod commands;
+mod db;
 mod error;
 mod platform;
 mod state;
@@ -89,6 +90,22 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::window::window_ready,
             commands::window::get_window_state,
+            commands::store::load_workspace_state,
+            commands::store::save_workspace_state,
+            commands::store::import_legacy_store,
+            commands::store::save_settings,
+            commands::store::upsert_project,
+            commands::store::delete_project_record,
+            commands::store::upsert_task,
+            commands::store::delete_task,
+            commands::store::reorder_tasks,
+            commands::store::upsert_note,
+            commands::store::delete_note,
+            commands::store::upsert_draft,
+            commands::store::delete_draft,
+            commands::store::log_activity,
+            commands::store::set_ui_state,
+            commands::store::reset_workspace_to_empty,
         ])
         .build(tauri::generate_context!())
         .expect("error while building AVEN");

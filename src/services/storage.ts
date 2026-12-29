@@ -2,6 +2,7 @@ import { AvenStoreState, FileNode, GitChange, HostOS, LibrarySection } from '../
 import { INITIAL_STORE } from '../data/seedData';
 import { resolveEditorsForOS } from '../data/editors';
 import { normalizeTemplateId } from '../data/templateRegistry';
+import { invokeAven, isTauriRuntime } from './tauriBridge';
 import {
   adaptPathToOS,
   getDefaultProjectDir,
@@ -19,14 +20,49 @@ function migrateSection(value: unknown): LibrarySection {
 }
 
 const STORAGE_KEY = 'aven_workspace_store_v2';
+const TAURI_SAVE_DEBOUNCE_MS = 400;
 
 /**
  * Storage & Native Bridge Adapter.
- * Right now this persists state in localStorage for browser preview.
- * When migrating to Tauri 2, swap these methods to call Rust `invoke(...)`
- * commands backed by SQLite, native filesystem APIs, PTY, and Git CLI.
+ * - Browser preview: localStorage (fully simulated workspace).
+ * - Tauri desktop: SQLite via Rust commands — `load_workspace_state` on
+ *   boot, debounced `save_workspace_state` writes, one-time legacy
+ *   localStorage import.
  */
-export function loadStore(): AvenStoreState {
+function normalizeLoadedState(parsed: Partial<AvenStoreState>): AvenStoreState {
+  const osProfile = parsed.settings?.osPathProfile ?? 'auto';
+  const effectiveOs = getEffectiveOS(osProfile);
+  const userName = parsed.settings?.userName ?? INITIAL_STORE.settings.userName;
+  const defaultProjectDir = parsed.settings?.defaultProjectDir
+    ? adaptPathToOS(parsed.settings.defaultProjectDir, effectiveOs, userName)
+    : getDefaultProjectDir(effectiveOs, userName);
+
+  const projects = (parsed.projects ?? []).map((p) => ({
+    ...p,
+    templateId: normalizeTemplateId(p.templateId) ?? 'empty',
+    path: adaptPathToOS(p.path, effectiveOs, userName),
+  }));
+
+  return {
+    version: Math.max(parsed.version ?? 1, 2),
+    projects,
+    drafts: Array.isArray(parsed.drafts) ? parsed.drafts : [],
+    activities: Array.isArray(parsed.activities) ? parsed.activities : [],
+    settings: {
+      ...INITIAL_STORE.settings,
+      ...parsed.settings,
+      startupSection: migrateSection(parsed.settings?.startupSection),
+      osPathProfile: osProfile,
+      defaultProjectDir,
+      editors: resolveEditorsForOS(parsed.settings?.editors, effectiveOs, userName),
+      shortcuts: parsed.settings?.shortcuts?.length ? parsed.settings.shortcuts : INITIAL_STORE.settings.shortcuts,
+    },
+    lastSection: migrateSection(parsed.lastSection),
+    sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
+  };
+}
+
+function loadStoreBrowser(): AvenStoreState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_STORE;
@@ -34,43 +70,104 @@ export function loadStore(): AvenStoreState {
     if (!parsed || !Array.isArray(parsed.projects) || !parsed.settings) {
       return INITIAL_STORE;
     }
-
-    const osProfile = parsed.settings.osPathProfile ?? 'auto';
-    const effectiveOs = getEffectiveOS(osProfile);
-    const userName = parsed.settings.userName ?? INITIAL_STORE.settings.userName;
-    const defaultProjectDir = parsed.settings.defaultProjectDir
-      ? adaptPathToOS(parsed.settings.defaultProjectDir, effectiveOs, userName)
-      : getDefaultProjectDir(effectiveOs, userName);
-
-    const projects = parsed.projects.map((p) => ({
-      ...p,
-      templateId: normalizeTemplateId(p.templateId) ?? 'empty',
-      path: adaptPathToOS(p.path, effectiveOs, userName),
-    }));
-
-    return {
-      version: Math.max(parsed.version ?? 1, 2),
-      projects,
-      drafts: Array.isArray(parsed.drafts) ? parsed.drafts : [],
-      activities: Array.isArray(parsed.activities) ? parsed.activities : [],
-      settings: {
-        ...INITIAL_STORE.settings,
-        ...parsed.settings,
-        startupSection: migrateSection(parsed.settings.startupSection),
-        osPathProfile: osProfile,
-        defaultProjectDir,
-        editors: resolveEditorsForOS(parsed.settings.editors, effectiveOs, userName),
-        shortcuts: parsed.settings.shortcuts?.length ? parsed.settings.shortcuts : INITIAL_STORE.settings.shortcuts,
-      },
-      lastSection: migrateSection(parsed.lastSection),
-      sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
-    };
+    return normalizeLoadedState(parsed);
   } catch {
     return INITIAL_STORE;
   }
 }
 
+function readLegacyLocalStorage(): Partial<AvenStoreState> | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AvenStoreState>;
+    return parsed && Array.isArray(parsed.projects) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isEmptyRemoteState(remote: Partial<AvenStoreState> | null | undefined): boolean {
+  if (!remote) return true;
+  const noProjects = !Array.isArray(remote.projects) || remote.projects.length === 0;
+  const noDrafts = !Array.isArray(remote.drafts) || remote.drafts.length === 0;
+  const noSettings =
+    !remote.settings || typeof remote.settings !== 'object' || Object.keys(remote.settings).length === 0;
+  return noProjects && noDrafts && noSettings;
+}
+
+/**
+ * Async store load. In Tauri this reads SQLite; on first launch with an
+ * empty DB it performs a one-time safe import of any legacy
+ * `localStorage` export, then clears the key.
+ */
+export async function loadStoreAsync(): Promise<AvenStoreState> {
+  if (!isTauriRuntime()) {
+    return loadStoreBrowser();
+  }
+  try {
+    let remote = await invokeAven<Partial<AvenStoreState> | null>('load_workspace_state');
+
+    const legacy = readLegacyLocalStorage();
+    if (legacy && isEmptyRemoteState(remote)) {
+      try {
+        await invokeAven('import_legacy_store', { stateJson: legacy });
+        localStorage.removeItem(STORAGE_KEY);
+        remote = await invokeAven<Partial<AvenStoreState> | null>('load_workspace_state');
+      } catch {
+        // Import is best-effort; fall through to whatever the DB holds.
+      }
+    }
+
+    if (!remote) return INITIAL_STORE;
+    return normalizeLoadedState(remote);
+  } catch {
+    return INITIAL_STORE;
+  }
+}
+
+/** Synchronous browser-preview load (unchanged localStorage path). */
+export function loadStoreSync(): AvenStoreState {
+  return loadStoreBrowser();
+}
+
+let tauriSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let tauriSavePending: AvenStoreState | null = null;
+let flushListenerArmed = false;
+
+function armFlushListener() {
+  if (flushListenerArmed || typeof window === 'undefined') return;
+  flushListenerArmed = true;
+  window.addEventListener('pagehide', () => {
+    if (tauriSaveTimer) {
+      clearTimeout(tauriSaveTimer);
+      tauriSaveTimer = null;
+    }
+    if (tauriSavePending) {
+      const pending = tauriSavePending;
+      tauriSavePending = null;
+      void invokeAven('save_workspace_state', { stateJson: pending }).catch(() => {});
+    }
+  });
+}
+
 export function saveStore(state: AvenStoreState): void {
+  if (isTauriRuntime()) {
+    // Debounce high-frequency writes (typing, drags, toggles) into one
+    // transactional SQLite rewrite.
+    tauriSavePending = state;
+    armFlushListener();
+    if (tauriSaveTimer) clearTimeout(tauriSaveTimer);
+    tauriSaveTimer = setTimeout(() => {
+      tauriSaveTimer = null;
+      const pending = tauriSavePending;
+      tauriSavePending = null;
+      if (pending) {
+        void invokeAven('save_workspace_state', { stateJson: pending }).catch(() => {});
+      }
+    }, TAURI_SAVE_DEBOUNCE_MS);
+    return;
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
@@ -102,10 +199,16 @@ export function createEmptyStore(): AvenStoreState {
 
 export function resetStore(): AvenStoreState {
   const empty = createEmptyStore();
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(empty));
-  } catch {
-    // Ignore
+  if (isTauriRuntime()) {
+    // Clears all SQLite tables + stored media; the debounced
+    // saveStore(empty) that follows keeps the two paths consistent.
+    void invokeAven('reset_workspace_to_empty').catch(() => {});
+  } else {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(empty));
+    } catch {
+      // Ignore
+    }
   }
   return empty;
 }
