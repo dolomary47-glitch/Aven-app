@@ -35,7 +35,10 @@ for UI development.
   your own background image with adjustable blur, launch reveal animation
 - **Editor integration** — detects installed editors (VS Code, Cursor, etc.)
   per OS and opens files/projects in them
-- **Updates** — Tauri updater plugin ready for release endpoints
+- **Updates** — Tauri updater plugin with signed releases (Ed25519),
+  dismissible startup banner + Settings → About update card
+- **Logging** — rolling `aven.log` under the OS data dir (`AVEN_LOG` /
+  `RUST_LOG` to change verbosity); panics are captured to the log
 
 ## Tech stack
 
@@ -46,7 +49,7 @@ for UI development.
 | Storage  | SQLite (`rusqlite`) for metadata; filesystem for projects & media |
 | Git      | `git` CLI via `std::process::Command` |
 | Terminal | `portable-pty` + `@xterm/xterm` |
-| Plugins  | `tauri-plugin-updater`, `tauri-plugin-single-instance`, `tauri-plugin-window-state` |
+| Plugins  | `tauri-plugin-updater`, `tauri-plugin-single-instance`, `tauri-plugin-window-state`, `tauri-plugin-process`, `tauri-plugin-clipboard-manager`, `tauri-plugin-opener` |
 
 ## Project layout
 
@@ -87,6 +90,24 @@ npx tauri build      # production bundle (AppImage/deb, .app/dmg, msi/nsis)
 The first `cargo` build downloads and compiles the Rust dependency tree —
 subsequent builds are fast.
 
+### Release signing & updates
+
+Updater artifacts are signed with an Ed25519 keypair. The **private key
+is never committed** — it lives at `~/.config/aven/updater.key` on the
+maintainer's machine (override with `TAURI_SIGNING_PRIVATE_KEY` pointing
+at the key string or file path, and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+if the key is password-protected):
+
+```bash
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.config/aven/updater.key)"
+npx tauri build      # emits signed *.sig updater artifacts
+```
+
+Publish each release on GitHub with a `latest.json` updater manifest at
+the endpoint configured in `src-tauri/tauri.conf.json`
+(`…/releases/latest/download/latest.json`). The public key in
+`tauri.conf.json` must match `updater.key.pub`.
+
 ## Desktop data locations
 
 | OS      | Path                                             |
@@ -125,6 +146,7 @@ projects live wherever you choose (default `~/Projects`).
       magic-byte validation) + encrypted `Workspace.aven` export/import
       (AES-256-GCM, PBKDF2 150k, gzip, `.git`-safe pruning, native save/
       open dialogs, progress events)
-- [ ] Phase 8 — Hardening & cross-platform packaging (CI builds,
-      updater, final QA)
+- [x] Phase 8 — Updater signing (Ed25519, key outside git) + GitHub
+      `latest.json` endpoint, rolling `aven.log` + panic hook, clipboard/
+      opener plugins, strict CSP, least-privilege capabilities
 

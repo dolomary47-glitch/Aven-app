@@ -358,6 +358,7 @@ pub async fn watch_project(
         }
         let ignored = ignored_from(&watch_request.ignored_dirs);
         let debounce = Duration::from_millis(watch_request.debounce_ms.unwrap_or(300).clamp(50, 10_000));
+        tracing::info!(root = %root.display(), debounce_ms = debounce.as_millis(), "watching project");
         let app = app_handle;
         let emit_root = watch_request.root_path.clone();
         let root_for_filter = root.clone();
@@ -398,6 +399,7 @@ pub async fn unwatch_project(state: State<'_, AppState>) -> Result<(), AvenError
             .lock()
             .map_err(|_| AvenError::Internal("watcher lock poisoned".into()))?;
         *guard = None;
+        tracing::info!("project watcher stopped");
         Ok(())
     })
     .await

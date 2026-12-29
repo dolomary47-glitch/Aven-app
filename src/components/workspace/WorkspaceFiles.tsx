@@ -202,6 +202,21 @@ export function WorkspaceFiles({
     });
   };
 
+  // Ctrl/Cmd+S saves the active file buffer (App.tsx suppresses the
+  // WebView default globally; this performs the real save).
+  const saveActiveFileRef = useRef(saveActiveFile);
+  saveActiveFileRef.current = saveActiveFile;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveActiveFileRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const activeParentPath = selectedNode
     ? selectedNode.type === 'folder'
       ? selectedNode.path

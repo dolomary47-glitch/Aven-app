@@ -28,17 +28,23 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: aven-media: http://aven-media.localhost; media-src 'self' blob: aven-media: http://aven-media.localhost; connect-src 'self' ipc: http://ipc.localhost; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     }
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE3MTlEOTA2RjJGNDE4MkYKUldRdkdQVHlCdGtacDZYRnl0dVFvSmpkSjhuQmcyMmg4R2tVazB4ZzM4bW92WDZiUDRDenJzMDgK",
-      "endpoints": []
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU3MDNCNzBDQUVBQkIzODYKUldTR3M2dXVETGNENS9uY2RuQytzeldSNFl1NlhjS3hQWVNWQS9iNVhwcFlxUmp6SFJiRXM2NVUK",
+      "endpoints": [
+        "https://github.com/dolomary47-glitch/Aven-app/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",

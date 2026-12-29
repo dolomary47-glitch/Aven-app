@@ -38,6 +38,12 @@ aes-gcm = "=0.10.3"
 flate2 = "=1.1.9"
 rand = "=0.8.6"
 zeroize = "=1.8.2"
+tauri-plugin-process = "=2.3.1"
+tauri-plugin-clipboard-manager = "=2.3.3"
+tauri-plugin-opener = "=2.5.5"
+tracing = "=0.1.45"
+tracing-subscriber = { version = "=0.3.24", features = ["env-filter"] }
+tracing-appender = "=0.2.6"
 
 [dev-dependencies]
 tempfile = "3"

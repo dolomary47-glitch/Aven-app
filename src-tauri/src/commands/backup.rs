@@ -345,6 +345,7 @@ pub async fn export_workspace_archive(
     let app = state.app_handle.clone();
     let db: Db = state.db.clone();
     let media_dir = state.dirs.media.clone();
+    tracing::info!("workspace archive export started");
 
     tauri::async_runtime::spawn_blocking(move || {
         // Pick the destination first so a cancelled dialog doesn't burn

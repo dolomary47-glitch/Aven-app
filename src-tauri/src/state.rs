@@ -19,6 +19,7 @@ pub struct AvenDirs {
     pub media: PathBuf,
     pub archive: PathBuf,
     pub backups: PathBuf,
+    pub logs: PathBuf,
 }
 
 impl AvenDirs {
@@ -29,6 +30,7 @@ impl AvenDirs {
             media: root.join("media"),
             archive: root.join("archive"),
             backups: root.join("backups"),
+            logs: root.join("logs"),
             root,
         })
     }
@@ -59,6 +61,7 @@ impl AppState {
         platform::ensure_dir(&dirs.media)?;
         platform::ensure_dir(&dirs.archive)?;
         platform::ensure_dir(&dirs.backups)?;
+        platform::ensure_dir(&dirs.logs)?;
         let db = db::open(&dirs.db)?;
         Ok(Self {
             dirs,

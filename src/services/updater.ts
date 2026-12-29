@@ -1,3 +1,4 @@
+import { Channel } from '@tauri-apps/api/core';
 import { invokeAven, isTauriRuntime } from './tauriBridge';
 
 export { isTauriRuntime };
@@ -60,7 +61,13 @@ export async function installAppUpdate(update: AppUpdateInfo): Promise<void> {
   if (typeof update.rid !== 'number') {
     throw new Error('Missing updater resource handle. Please re-check for updates.');
   }
+  // download_and_install requires an onEvent Channel for progress
+  // callbacks — pass a throwaway one (we surface state via the UI
+  // spinner, not per-chunk events).
+  const onEvent = new Channel();
   await invokeAven('plugin:updater|download_and_install', {
     rid: update.rid,
+    onEvent,
+    restartAfterInstall: true,
   });
 }

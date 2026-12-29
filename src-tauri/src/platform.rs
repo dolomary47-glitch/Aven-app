@@ -73,6 +73,11 @@ pub fn aven_backups_dir() -> Result<PathBuf, AvenError> {
     subdir("backups")
 }
 
+/// `<aven_root>/logs` — rolling `aven.log.*` files live here.
+pub fn aven_logs_dir() -> Result<PathBuf, AvenError> {
+    subdir("logs")
+}
+
 /// Ensures `dir` exists, creating parents as needed.
 pub fn ensure_dir(dir: &std::path::Path) -> Result<(), AvenError> {
     std::fs::create_dir_all(dir).map_err(|e| {

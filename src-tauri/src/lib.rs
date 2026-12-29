@@ -10,6 +10,7 @@ mod commands;
 mod db;
 mod error;
 mod fsops;
+mod logging;
 mod mediaops;
 mod platform;
 mod pty;
@@ -56,6 +57,14 @@ fn ensure_window_on_screen(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // File logging must be live before anything else can fail — a
+    // startup crash should still land in aven.log. Falls back to
+    // no-file logging if the data dir is unavailable this early.
+    match platform::aven_logs_dir() {
+        Ok(dir) => logging::init(&dir),
+        Err(e) => eprintln!("aven: cannot resolve log dir: {e}"),
+    }
+
     let app = tauri::Builder::default()
         // Single-instance MUST be registered first so a second launch
         // focuses the running window instead of building a duplicate.
@@ -68,12 +77,16 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
         // Media vault streaming: aven-media://localhost/<id> →
         // <data_dir>/media/<id>.<ext> with HTTP Range support.
         .register_uri_scheme_protocol("aven-media", commands::media::media_protocol)
         .setup(|app| {
             let state = AppState::new(app.handle())?;
             app.manage(state);
+            tracing::info!("AVEN backend initialized");
 
             if let Some(window) = app.get_webview_window("main") {
                 commands::window::hook_window_events(&window);

@@ -1035,7 +1035,15 @@ export default function App() {
 
   const handleCopyText = useCallback(
     (text: string) => {
-      navigator.clipboard?.writeText(text).catch(() => {});
+      if (isTauriRuntime()) {
+        // Native clipboard via plugin — more reliable than the
+        // webview clipboard API under Linux/WebKitGTK.
+        void invokeAven('plugin:clipboard-manager|write_text', { text }).catch(() => {
+          void navigator.clipboard?.writeText(text).catch(() => {});
+        });
+      } else {
+        navigator.clipboard?.writeText(text).catch(() => {});
+      }
       notify('Copied to clipboard', text.length > 64 ? `${text.slice(0, 64)}…` : text, 'info');
     },
     [notify]
@@ -1057,6 +1065,16 @@ export default function App() {
       }
       if (!mod) return;
 
+      // Don't steal editor/terminal chords: Ctrl+B is Markdown bold in
+      // notes, Ctrl+S is XOFF flow-control in the PTY, etc.
+      const el = e.target as HTMLElement | null;
+      const inEditable =
+        !!el &&
+        (el.tagName === 'INPUT' ||
+          el.tagName === 'TEXTAREA' ||
+          el.tagName === 'SELECT' ||
+          el.isContentEditable);
+
       const key = e.key.toLowerCase();
       if (key === 'k') {
         e.preventDefault();
@@ -1067,12 +1085,17 @@ export default function App() {
       } else if (key === 'o') {
         e.preventDefault();
         setShowImportModal(true);
-      } else if (key === 'b') {
+      } else if (key === 'b' && !inEditable) {
         e.preventDefault();
         setStore((prev) => ({ ...prev, sidebarCollapsed: !prev.sidebarCollapsed }));
       } else if (e.key === ',') {
         e.preventDefault();
         handleSelectSection('settings');
+      } else if (key === 's') {
+        // WorkspaceFiles performs the real save via its own listener;
+        // suppress the WebView "save page" default only outside
+        // editable fields (Ctrl+S is XOFF in the terminal).
+        if (!inEditable) e.preventDefault();
       } else if (e.key === '`') {
         if (activeProjectId) {
           e.preventDefault();
@@ -1083,6 +1106,25 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeProjectId, handleSelectSection]);
+
+  // External links (About → website, Markdown note links) open in the
+  // user's system browser via the opener plugin. Only http:/https: are
+  // forwarded — file:, javascript:, etc. are left to isSafeUrl upstream
+  // and never reach the OS.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const onClick = (e: MouseEvent) => {
+      const anchor = (e.target as HTMLElement | null)?.closest?.('a[href]');
+      if (!anchor) return;
+      const href = anchor.getAttribute('href') ?? '';
+      if (!/^https?:\/\//i.test(href)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void invokeAven('plugin:opener|open_url', { url: href }).catch(() => {});
+    };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, []);
 
   // Project filesystem mutation handlers (keep Git diff state automatically reconciled)
   const mutateProjectFiles = (
