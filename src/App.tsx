@@ -83,6 +83,7 @@ import {
   writeProjectFile,
 } from './services/fsBridge';
 import type { ArchivePreview, FsChangedPayload } from './services/fsBridge';
+import { launchEditor } from './services/editorBridge';
 import { resolveEditorsForOS } from './data/editors';
 import { Sidebar } from './components/layout/Sidebar';
 import { WindowBar } from './components/layout/WindowBar';
@@ -731,6 +732,18 @@ export default function App() {
         action: `opened in ${editor.name}`,
         target: targetPath,
       });
+
+      if (isDesktopRuntime) {
+        void launchEditor(editor, targetPath)
+          .then(() => {
+            notify(`Opened in ${editor.name}`, targetPath, 'success');
+          })
+          .catch((err) => {
+            notify(`Could not open ${editor.name}`, fsErrorMessage(err), 'error');
+          });
+        return;
+      }
+
       notify(`Opening in ${editor.name}`, `${editor.executablePath} "${targetPath}"`, 'info');
     },
     [
@@ -739,6 +752,7 @@ export default function App() {
       store.settings.editors,
       defaultEditor,
       effectiveOs,
+      isDesktopRuntime,
       logActivity,
       notify,
     ]

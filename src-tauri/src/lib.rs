@@ -124,6 +124,8 @@ pub fn run() {
             commands::archive::preview_archive_project,
             commands::archive::archive_project,
             commands::archive::restore_project,
+            commands::editors::detect_installed_editors,
+            commands::editors::launch_editor,
         ])
         .build(tauri::generate_context!())
         .expect("error while building AVEN");

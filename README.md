@@ -111,7 +111,7 @@ projects live wherever you choose (default `~/Projects`).
       watcher emitting `aven://fs-changed`, `.aven/` disk sync)
 - [ ] Phase 4 — Real Git via `git2`
 - [ ] Phase 5 — Real PTY terminal
-- [~] Phase 6 — Archive/media/editor services (real archive/restore with
-      prune + cross-device move done; media & editor detection pending)
+- [~] Phase 6 — Archive/media/editor services (real archive/restore and
+      cross-platform editor detection/launch done; media storage pending)
 - [ ] Phase 7 — Hardening & cross-platform packaging
 

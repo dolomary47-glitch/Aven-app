@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
   Check,
@@ -15,6 +15,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings2,
@@ -50,6 +51,8 @@ import { AvenSelect } from '../common/AvenSelect';
 import { EditorIcon } from '../common/EditorIcon';
 import { APP_VERSION, APP_WEBSITE_URL, AppUpdateInfo } from '../../services/updater';
 import { WALLPAPER_PRESETS } from '../../data/wallpapers';
+import { isTauriRuntime } from '../../services/tauriBridge';
+import { detectInstalledEditors } from '../../services/editorBridge';
 
 type SettingsTab =
   | 'general'
@@ -114,6 +117,8 @@ export function SettingsView({
   const [newEditorName, setNewEditorName] = useState('');
   const [newEditorCmd, setNewEditorCmd] = useState('');
   const [newEditorPath, setNewEditorPath] = useState('');
+  const [editorScanBusy, setEditorScanBusy] = useState(false);
+  const editorScanRanRef = useRef(false);
 
   const detectedOs = detectHostOS();
   const effectiveOs = getEffectiveOS(settings.osPathProfile);
@@ -195,6 +200,36 @@ export function SettingsView({
       ),
     });
   };
+
+  // Real editor detection (Tauri): probe installed binaries in Rust and
+  // update only the `detected` flag — executable paths stay user-owned.
+  const runEditorScan = async () => {
+    if (!isTauriRuntime() || editorScanBusy) return;
+    setEditorScanBusy(true);
+    try {
+      const results = await detectInstalledEditors(settings.editors);
+      const byId = new Map(results.map((r) => [r.id, r]));
+      onUpdateSettings({
+        editors: settings.editors.map((ed) => {
+          const hit = byId.get(ed.id);
+          return hit ? { ...ed, detected: hit.detected } : ed;
+        }),
+      });
+    } catch {
+      // Detection failure leaves flags untouched.
+    } finally {
+      setEditorScanBusy(false);
+    }
+  };
+
+  // Auto-scan once when the Editors tab is first opened in the desktop
+  // app; afterwards detection is cached until "Re-scan" is pressed.
+  useEffect(() => {
+    if (tab !== 'editors' || !isTauriRuntime() || editorScanRanRef.current) return;
+    editorScanRanRef.current = true;
+    void runEditorScan();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   const handleToggleDetected = (editorId: string) => {
     onUpdateSettings({
@@ -522,20 +557,33 @@ export function SettingsView({
                     Executable paths resolve dynamically for <span className="font-medium text-[var(--text-primary)]">{formatOsLabel(effectiveOs)}</span>.
                   </p>
                 </div>
-                <AvenSelect<OsPathProfile>
-                  value={osProfile}
-                  onChange={(v) => onUpdateSettings({ osPathProfile: v })}
-                  ariaLabel="OS Path Profile"
-                  className="text-xs font-medium shrink-0"
-                  align="right"
-                  minMenuWidth={220}
-                  options={[
-                    { value: 'auto', label: `OS Paths: Auto (${formatOsLabel(detectedOs)})` },
-                    { value: 'windows', label: 'OS Paths: Windows' },
-                    { value: 'macos', label: 'OS Paths: macOS' },
-                    { value: 'linux', label: 'OS Paths: Linux' },
-                  ]}
-                />
+                <div className="flex items-center gap-2 shrink-0">
+                  {isTauriRuntime() && (
+                    <button
+                      type="button"
+                      onClick={() => void runEditorScan()}
+                      disabled={editorScanBusy}
+                      className="aven-press inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${editorScanBusy ? 'animate-spin' : ''}`} />
+                      {editorScanBusy ? 'Scanning…' : 'Re-scan'}
+                    </button>
+                  )}
+                  <AvenSelect<OsPathProfile>
+                    value={osProfile}
+                    onChange={(v) => onUpdateSettings({ osPathProfile: v })}
+                    ariaLabel="OS Path Profile"
+                    className="text-xs font-medium shrink-0"
+                    align="right"
+                    minMenuWidth={220}
+                    options={[
+                      { value: 'auto', label: `OS Paths: Auto (${formatOsLabel(detectedOs)})` },
+                      { value: 'windows', label: 'OS Paths: Windows' },
+                      { value: 'macos', label: 'OS Paths: macOS' },
+                      { value: 'linux', label: 'OS Paths: Linux' },
+                    ]}
+                  />
+                </div>
               </div>
 
               {/* Filter & search bar */}
