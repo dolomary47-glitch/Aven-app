@@ -1,0 +1,1675 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityEvent,
+  AppSettings,
+  AvenStoreState,
+  FileNode,
+  LibrarySection,
+  Project,
+  ProjectDraftData,
+  ProjectDraftRecord,
+  ProjectNote,
+  ProjectTask,
+  ToastItem,
+  WorkspaceSection,
+} from './types/aven';
+import {
+  deleteNode,
+  flattenFileMap,
+  formatBytes,
+  insertNode,
+  loadStore,
+  makeId,
+  reconcileGitChanges,
+  renameNode,
+  resetStore,
+  saveStore,
+  updateFileContent,
+} from './services/storage';
+import {
+  makeDraftId,
+  serializeProjectDraft,
+  validateProjectDraft,
+} from './services/projectDraft';
+import { syncAvenDirectory } from './services/generationEngine';
+import {
+  adaptPathToOS,
+  getArchivedProjectPath,
+  getDefaultShellForOS,
+  getEffectiveOS,
+  joinOsPath,
+  pruneBuildArtifacts,
+} from './services/platform';
+import {
+  clearAllNoteMedia,
+  deleteNoteMedia,
+  getNoteMediaUrl,
+  saveNoteMedia,
+} from './services/noteMedia';
+import {
+  decryptWorkspaceArchive,
+  exportWorkspaceArchive,
+  hasAvenMagic,
+  InvalidPinError,
+  triggerBlobDownload,
+} from './services/avenArchive';
+import { getWallpaperPresetUrl } from './data/wallpapers';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { listen } from '@tauri-apps/api/event';
+import {
+  AppUpdateInfo,
+  checkForAppUpdate,
+  installAppUpdate,
+} from './services/updater';
+import { invokeAven, isTauriRuntime, WindowChromeState } from './services/tauriBridge';
+import { resolveEditorsForOS } from './data/editors';
+import { Sidebar } from './components/layout/Sidebar';
+import { WindowBar } from './components/layout/WindowBar';
+import { HomeView } from './components/library/HomeView';
+import { ProjectsView } from './components/library/ProjectsView';
+import { DraftsView } from './components/library/DraftsView';
+import { GlobalTasksView } from './components/library/GlobalTasksView';
+import { SettingsView } from './components/library/SettingsView';
+import { ProjectWorkspace } from './components/workspace/ProjectWorkspace';
+import { CreateProjectModal } from './components/modals/CreateProjectModal';
+import { ImportProjectModal } from './components/modals/ImportProjectModal';
+import { EditProjectModal } from './components/modals/EditProjectModal';
+import { DraftEditorModal } from './components/modals/DraftEditorModal';
+import { DraftImportModal } from './components/modals/DraftImportModal';
+import { AiPromptModal } from './components/modals/AiPromptModal';
+import { GenerateProjectModal } from './components/modals/GenerateProjectModal';
+import { CommandPalette } from './components/modals/CommandPalette';
+import { WorkspacePinModal } from './components/modals/WorkspacePinModal';
+import { ConfirmDialog } from './components/common/ConfirmDialog';
+import { ToastStack } from './components/common/ToastStack';
+import { LaunchReveal } from './components/common/LaunchReveal';
+import { UpdateBanner } from './components/common/UpdateBanner';
+
+export default function App() {
+  const [store, setStore] = useState<AvenStoreState>(() => {
+    const loaded = loadStore();
+    return {
+      ...loaded,
+      lastSection: loaded.settings.startupSection || loaded.lastSection || 'home',
+      sidebarCollapsed: true,
+    };
+  });
+
+  const [section, setSection] = useState<LibrarySection>(store.lastSection);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceSection>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [showPalette, setShowPalette] = useState(false);
+
+  const [unregisterTarget, setUnregisterTarget] = useState<Project | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Project | null>(null);
+  const [deleteFilesTarget, setDeleteFilesTarget] = useState<Project | null>(null);
+  const [deleteDraftTarget, setDeleteDraftTarget] = useState<ProjectDraftRecord | null>(null);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+
+  const [pinModal, setPinModal] = useState<{
+    mode: 'export' | 'import';
+    fileName?: string;
+    buffer?: ArrayBuffer;
+  } | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
+
+  const [backgroundImageUrl, setBackgroundImageUrl] = useState<string | null>(null);
+
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+
+  const [draftEditorOpen, setDraftEditorOpen] = useState(false);
+  const [editingDraft, setEditingDraft] = useState<ProjectDraftRecord | null>(null);
+  const [showDraftImport, setShowDraftImport] = useState(false);
+  const [showAiPrompt, setShowAiPrompt] = useState(false);
+  const [generatingDraft, setGeneratingDraft] = useState<ProjectDraftRecord | null>(null);
+
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [showLaunch, setShowLaunch] = useState<boolean>(
+    () => store.settings.playLaunchAnimation !== false
+  );
+  const [shellRevealed, setShellRevealed] = useState<boolean>(
+    () => store.settings.playLaunchAnimation === false
+  );
+  const [launchRunId, setLaunchRunId] = useState(0);
+
+  useEffect(() => {
+    if (!showLaunch) {
+      const bootShell = document.getElementById('aven-boot-shell');
+      if (bootShell) {
+        bootShell.style.opacity = '0';
+        window.setTimeout(() => bootShell.remove(), 220);
+      }
+    }
+  }, [showLaunch]);
+
+  // Load persisted custom background image from IndexedDB, or fall back to selected preset
+  useEffect(() => {
+    let active = true;
+    const id = store.settings.backgroundImageId;
+    if (!id) {
+      setBackgroundImageUrl(getWallpaperPresetUrl(store.settings.backgroundPresetId));
+      return;
+    }
+    getNoteMediaUrl(id).then((url) => {
+      if (active) setBackgroundImageUrl(url ?? getWallpaperPresetUrl(store.settings.backgroundPresetId));
+    });
+    return () => {
+      active = false;
+    };
+  }, [store.settings.backgroundImageId, store.settings.backgroundPresetId]);
+
+  // Check for Tauri v2 desktop updates once on startup when enabled
+  useEffect(() => {
+    if (!store.settings.autoCheckUpdates || showLaunch) return;
+    let cancelled = false;
+    checkForAppUpdate().then((info) => {
+      if (!cancelled && info?.available) {
+        setAvailableUpdate(info);
+        setUpdateBannerDismissed(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.settings.autoCheckUpdates, showLaunch]);
+
+  // Persist to localStorage (drop-in point for Tauri SQLite commands)
+  useEffect(() => {
+    saveStore(store);
+  }, [store]);
+
+  // Apply dual theme class to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    const apply = () => {
+      const mode = store.settings.theme;
+      const isDark =
+        mode === 'dark' ||
+        (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      root.classList.toggle('dark', isDark);
+    };
+    apply();
+    if (store.settings.theme === 'system') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+  }, [store.settings.theme]);
+
+  const notify = useCallback((title: string, description?: string, tone: ToastItem['tone'] = 'info') => {
+    const id = makeId('toast');
+    setToasts((prev) => [...prev.slice(-3), { id, title, description, tone }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const logActivity = useCallback((event: Omit<ActivityEvent, 'id' | 'timestamp'>) => {
+    const entry: ActivityEvent = {
+      ...event,
+      id: makeId('act'),
+      timestamp: new Date().toISOString(),
+    };
+    setStore((prev) => ({
+      ...prev,
+      activities: [entry, ...prev.activities].slice(0, 200),
+    }));
+  }, []);
+
+  const effectiveOs = useMemo(
+    () => getEffectiveOS(store.settings.osPathProfile),
+    [store.settings.osPathProfile]
+  );
+
+  const defaultEditor = useMemo(
+    () =>
+      store.settings.editors.find((e) => e.id === store.settings.defaultEditorId) ??
+      store.settings.editors[0],
+    [store.settings.editors, store.settings.defaultEditorId]
+  );
+
+  const activeProject = useMemo(
+    () => (activeProjectId ? store.projects.find((p) => p.id === activeProjectId) ?? null : null),
+    [activeProjectId, store.projects]
+  );
+
+  const latestProject = useMemo(() => {
+    const active = store.projects.filter((p) => p.status !== 'Archived');
+    if (active.length === 0) return null;
+    return [...active].sort(
+      (a, b) => new Date(b.lastOpenedAt).getTime() - new Date(a.lastOpenedAt).getTime()
+    )[0];
+  }, [store.projects]);
+
+  // Native window chrome state: rounded corners only while unmaximized.
+  const [windowFramed, setWindowFramed] = useState(true);
+
+  // Tauri: reveal the initially-hidden window once React has mounted, and
+  // subscribe to chrome-state pushes (resize/maximize/fullscreen/DPI).
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    const apply = (s: WindowChromeState | undefined) => {
+      if (!s) return;
+      const framed = !(s.maximized || s.fullscreen);
+      // Set the attribute synchronously so a restored-maximized window
+      // never flashes rounded corners before React re-renders.
+      document.documentElement.setAttribute('data-aven-window', framed ? 'framed' : 'flush');
+      setWindowFramed(framed);
+    };
+    void (async () => {
+      try {
+        apply(await invokeAven<WindowChromeState>('get_window_state'));
+      } catch {
+        // keep default framed state
+      }
+      try {
+        await invokeAven('window_ready');
+      } catch {
+        // window may already be visible; non-fatal
+      }
+    })();
+    void listen<WindowChromeState>('aven-window-state', (e) => apply(e.payload))
+      .then((u) => {
+        unlisten = u;
+      })
+      .catch(() => {});
+    return () => unlisten?.();
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute(
+      'data-aven-window',
+      windowFramed ? 'framed' : 'flush'
+    );
+  }, [windowFramed]);
+
+  const handleWindowAction = useCallback(
+    (action: 'minimize' | 'maximize' | 'close') => {
+      if (!isTauriRuntime()) {
+        const label =
+          action === 'minimize' ? 'Minimize' : action === 'maximize' ? 'Toggle Maximize' : 'Close';
+        notify(`Window: ${label}`, 'Active when packaged as a frameless Tauri 2 window.', 'info');
+        return;
+      }
+      const win = getCurrentWindow();
+      const op =
+        action === 'minimize'
+          ? win.minimize()
+          : action === 'maximize'
+            ? win.toggleMaximize()
+            : win.close();
+      void op.catch(() => {
+        notify('Window action failed', 'The desktop window did not respond.', 'error');
+      });
+    },
+    [notify]
+  );
+
+  // Auto-adapt sidebar on narrower desktop viewports
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1024px)');
+    const handleResize = () => {
+      if (mq.matches) {
+        setStore((prev) => (prev.sidebarCollapsed ? prev : { ...prev, sidebarCollapsed: true }));
+      }
+    };
+    mq.addEventListener('change', handleResize);
+    return () => mq.removeEventListener('change', handleResize);
+  }, []);
+
+  const updateProject = useCallback((projectId: string, updater: (p: Project) => Project) => {
+    setStore((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) => {
+        if (p.id !== projectId) return p;
+        const next = updater(p);
+        // Keep .aven metadata/tasks/notes synchronized for AVEN-managed projects
+        const syncedFiles = syncAvenDirectory(next);
+        return syncedFiles === next.files ? next : { ...next, files: syncedFiles };
+      }),
+    }));
+  }, []);
+
+  const handleSaveDraft = useCallback(
+    (data: ProjectDraftData, existingId?: string, andGenerate = false) => {
+      const now = new Date().toISOString();
+      const validation = validateProjectDraft(data);
+      const nextStatus: ProjectDraftRecord['status'] = validation.valid ? 'ready' : 'draft';
+      let savedRecord: ProjectDraftRecord;
+
+      if (existingId) {
+        const prev = store.drafts.find((d) => d.id === existingId);
+        savedRecord = {
+          ...(prev ?? {
+            id: existingId,
+            createdAt: now,
+            status: nextStatus,
+            data,
+            updatedAt: now,
+          }),
+          data,
+          status: prev?.status === 'generated' ? 'generated' : nextStatus,
+          lastError: undefined,
+          updatedAt: now,
+        };
+        setStore((s) => ({
+          ...s,
+          drafts: s.drafts.map((d) => (d.id === existingId ? savedRecord : d)),
+        }));
+        notify('Draft updated', data.project.name || 'Untitled Draft', 'success');
+      } else {
+        savedRecord = {
+          id: makeDraftId('draft'),
+          status: nextStatus,
+          data,
+          createdAt: now,
+          updatedAt: now,
+        };
+        setStore((s) => ({
+          ...s,
+          drafts: [savedRecord, ...s.drafts],
+        }));
+        notify('Draft saved', data.project.name || 'Untitled Draft', 'success');
+      }
+
+      if (andGenerate && validation.valid) {
+        setGeneratingDraft(savedRecord);
+      }
+    },
+    [store.drafts, notify]
+  );
+
+  const handleImportDraft = useCallback(
+    (data: ProjectDraftData, sourceFileName?: string) => {
+      const now = new Date().toISOString();
+      const validation = validateProjectDraft(data);
+      const record: ProjectDraftRecord = {
+        id: makeDraftId('draft'),
+        status: validation.valid ? 'ready' : 'draft',
+        data,
+        sourceFileName,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setStore((s) => ({
+        ...s,
+        drafts: [record, ...s.drafts],
+      }));
+      setSection('drafts');
+      setActiveProjectId(null);
+      notify(
+        'Draft imported',
+        `${data.project.name || sourceFileName || 'Blueprint'} saved to Drafts`,
+        'success'
+      );
+    },
+    [notify]
+  );
+
+  const handleExportDraftData = useCallback(
+    (data: ProjectDraftData) => {
+      const markdown = serializeProjectDraft(data);
+      const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const fileSlug = (data.project.name || 'project')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'project';
+      a.download = `${fileSlug}-draft.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+      notify('Draft exported', `${fileSlug}-draft.md`, 'success');
+    },
+    [notify]
+  );
+
+  const handleProjectGenerated = useCallback(
+    (draftId: string, project: Project) => {
+      const now = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        projects: [project, ...prev.projects],
+        drafts: prev.drafts.map((d) =>
+          d.id === draftId
+            ? {
+                ...d,
+                status: 'generated',
+                generatedProjectId: project.id,
+                targetPath: project.path,
+                generatedAt: now,
+                lastError: undefined,
+                updatedAt: now,
+              }
+            : d
+        ),
+      }));
+      logActivity({
+        projectId: project.id,
+        projectName: project.name,
+        category: 'project',
+        action: 'generated from draft',
+        target: project.path,
+      });
+      notify('Project generated', `${project.name} registered with .aven/ metadata`, 'success');
+    },
+    [logActivity, notify]
+  );
+
+  const handleGenerationFailed = useCallback((draftId: string, error: string) => {
+    setStore((prev) => ({
+      ...prev,
+      drafts: prev.drafts.map((d) =>
+        d.id === draftId
+          ? { ...d, status: 'failed', lastError: error, updatedAt: new Date().toISOString() }
+          : d
+      ),
+    }));
+  }, []);
+
+  const handleSelectSection = useCallback((next: LibrarySection) => {
+    setSection(next);
+    setActiveProjectId(null);
+    setMobileNavOpen(false);
+    setStore((prev) => ({ ...prev, lastSection: next }));
+  }, []);
+
+  const handleOpenProject = useCallback(
+    (projectId: string, tab: WorkspaceSection = 'overview') => {
+      setActiveProjectId(projectId);
+      setWorkspaceTab(tab);
+      setMobileNavOpen(false);
+      updateProject(projectId, (p) => ({
+        ...p,
+        lastOpenedAt: new Date().toISOString(),
+      }));
+    },
+    [updateProject]
+  );
+
+  const handleCreateProject = useCallback(
+    (project: Project) => {
+      setStore((prev) => ({
+        ...prev,
+        projects: [project, ...prev.projects],
+      }));
+      logActivity({
+        projectId: project.id,
+        projectName: project.name,
+        category: 'project',
+        action: 'created project',
+        target: project.path,
+      });
+      notify('Project created', `${project.name} at ${project.path}`, 'success');
+      setActiveProjectId(project.id);
+      setWorkspaceTab('overview');
+    },
+    [logActivity, notify]
+  );
+
+  const handleImportProject = useCallback(
+    (project: Project) => {
+      setStore((prev) => ({
+        ...prev,
+        projects: [project, ...prev.projects],
+      }));
+      logActivity({
+        projectId: project.id,
+        projectName: project.name,
+        category: 'project',
+        action: 'imported folder',
+        target: project.path,
+      });
+      notify('Folder imported', `${project.name} registered in AVEN`, 'success');
+      setActiveProjectId(project.id);
+      setWorkspaceTab('overview');
+    },
+    [logActivity, notify]
+  );
+
+  const handleOpenEditor = useCallback(
+    (projectId: string, editorId?: string, filePath?: string) => {
+      const project = store.projects.find((p) => p.id === projectId);
+      if (!project) return;
+      const targetId = editorId ?? project.preferredEditorId ?? store.settings.defaultEditorId;
+      const editor = store.settings.editors.find((e) => e.id === targetId) ?? defaultEditor;
+      const targetPath = filePath ? joinOsPath(project.path, filePath, effectiveOs) : project.path;
+
+      if (!editor.detected) {
+        notify(`${editor.name} not detected`, `Configure executable path in Settings → Editors`, 'warning');
+        return;
+      }
+
+      logActivity({
+        projectId: project.id,
+        projectName: project.name,
+        category: 'editor',
+        action: `opened in ${editor.name}`,
+        target: targetPath,
+      });
+      notify(`Opening in ${editor.name}`, `${editor.executablePath} "${targetPath}"`, 'info');
+    },
+    [
+      store.projects,
+      store.settings.defaultEditorId,
+      store.settings.editors,
+      defaultEditor,
+      effectiveOs,
+      logActivity,
+      notify,
+    ]
+  );
+
+  const handleToggleFavorite = useCallback(
+    (projectId: string) => {
+      updateProject(projectId, (p) => ({ ...p, favorite: !p.favorite }));
+    },
+    [updateProject]
+  );
+
+  const handleToggleArchive = useCallback(
+    (projectId: string) => {
+      const project = store.projects.find((p) => p.id === projectId);
+      if (!project) return;
+
+      if (project.status === 'Archived') {
+        // Restore directly back to original location with .git history intact
+        const restoredPath =
+          project.archivedFromPath ||
+          adaptPathToOS(
+            joinOsPath(store.settings.defaultProjectDir, project.slug, effectiveOs),
+            effectiveOs,
+            store.settings.userName
+          );
+        updateProject(projectId, (p) => ({
+          ...p,
+          status: 'Active',
+          path: restoredPath,
+          archivedFromPath: undefined,
+          archivedAt: undefined,
+          archivedPrunedDirs: undefined,
+          archivedReclaimedBytes: undefined,
+        }));
+        logActivity({
+          projectId: project.id,
+          projectName: project.name,
+          category: 'project',
+          action: 'restored from archive to',
+          target: restoredPath,
+        });
+        notify(
+          'Project restored',
+          `Moved back to ${restoredPath}. Git history is intact; reinstall dependencies when ready.`,
+          'success'
+        );
+        return;
+      }
+
+      // Open confirmation dialog showing OS archive target & build folders to prune
+      setArchiveTarget(project);
+    },
+    [store.projects, store.settings.defaultProjectDir, store.settings.userName, effectiveOs, updateProject, notify]
+  );
+
+  const handleConfirmArchive = useCallback(() => {
+    if (!archiveTarget) return;
+    const project = archiveTarget;
+    const destination = getArchivedProjectPath(project.slug, effectiveOs, store.settings.userName);
+    const { pruned, removedDirs, reclaimedBytes } = pruneBuildArtifacts(
+      project.files,
+      store.settings.ignoredDirs
+    );
+
+    updateProject(project.id, (p) => ({
+      ...p,
+      status: 'Archived',
+      archivedFromPath: p.path,
+      archivedAt: new Date().toISOString(),
+      archivedPrunedDirs: removedDirs,
+      archivedReclaimedBytes: reclaimedBytes,
+      path: destination,
+      files: pruned,
+    }));
+
+    logActivity({
+      projectId: project.id,
+      projectName: project.name,
+      category: 'project',
+      action: 'archived to',
+      target: destination,
+      detail:
+        removedDirs.length > 0
+          ? `Removed ${removedDirs.length} build folder(s) (${formatBytes(reclaimedBytes)}), kept .git`
+          : 'Kept .git history',
+    });
+
+    if (activeProjectId === project.id) {
+      setActiveProjectId(null);
+    }
+    setArchiveTarget(null);
+    notify(
+      'Project archived',
+      removedDirs.length > 0
+        ? `Moved to ${destination}. Cleaned ${removedDirs.length} build folder(s) (${formatBytes(reclaimedBytes)}); .git kept.`
+        : `Moved to ${destination}. .git history preserved.`,
+      'success'
+    );
+  }, [archiveTarget, effectiveOs, store.settings.userName, store.settings.ignoredDirs, updateProject, activeProjectId, notify]);
+
+  const handleToggleTheme = useCallback(() => {
+    setStore((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        theme: prev.settings.theme === 'dark' ? 'light' : 'dark',
+      },
+    }));
+  }, []);
+
+  const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setStore((prev) => {
+      const nextSettings: AppSettings = { ...prev.settings, ...patch };
+      const osChanged =
+        patch.osPathProfile !== undefined && patch.osPathProfile !== prev.settings.osPathProfile;
+      const userChanged =
+        patch.userName !== undefined && patch.userName !== prev.settings.userName;
+
+      if (!osChanged && !userChanged) {
+        return { ...prev, settings: nextSettings };
+      }
+
+      const nextOs = getEffectiveOS(nextSettings.osPathProfile);
+      const nextUser = nextSettings.userName || 'Alex';
+
+      return {
+        ...prev,
+        projects: prev.projects.map((p) => ({
+          ...p,
+          path: adaptPathToOS(p.path, nextOs, nextUser),
+        })),
+        settings: {
+          ...nextSettings,
+          defaultProjectDir:
+            patch.defaultProjectDir ?? adaptPathToOS(prev.settings.defaultProjectDir, nextOs, nextUser),
+          preferredShell: osChanged ? getDefaultShellForOS(nextOs) : nextSettings.preferredShell,
+          editors: resolveEditorsForOS(
+            patch.editors ?? prev.settings.editors,
+            nextOs,
+            nextUser,
+            osChanged
+          ),
+        },
+      };
+    });
+  }, []);
+
+  const handleCopyText = useCallback(
+    (text: string) => {
+      navigator.clipboard?.writeText(text).catch(() => {});
+      notify('Copied to clipboard', text.length > 64 ? `${text.slice(0, 64)}…` : text, 'info');
+    },
+    [notify]
+  );
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.key === 'Escape') {
+        setShowPalette(false);
+        setShowCreateModal(false);
+        setShowImportModal(false);
+        setEditingProject(null);
+        setDraftEditorOpen(false);
+        setShowDraftImport(false);
+        setShowAiPrompt(false);
+        return;
+      }
+      if (!mod) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'k') {
+        e.preventDefault();
+        setShowPalette((o) => !o);
+      } else if (key === 'n') {
+        e.preventDefault();
+        setShowCreateModal(true);
+      } else if (key === 'o') {
+        e.preventDefault();
+        setShowImportModal(true);
+      } else if (key === 'b') {
+        e.preventDefault();
+        setStore((prev) => ({ ...prev, sidebarCollapsed: !prev.sidebarCollapsed }));
+      } else if (e.key === ',') {
+        e.preventDefault();
+        handleSelectSection('settings');
+      } else if (e.key === '`') {
+        if (activeProjectId) {
+          e.preventDefault();
+          setWorkspaceTab('terminal');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeProjectId, handleSelectSection]);
+
+  // Project filesystem mutation handlers (keep Git diff state automatically reconciled)
+  const mutateProjectFiles = (
+    projectId: string,
+    transform: (files: FileNode[]) => FileNode[],
+    actAction: string,
+    targetPath: string,
+    detail?: string
+  ) => {
+    const proj = store.projects.find((p) => p.id === projectId);
+    if (!proj) return;
+    updateProject(projectId, (p) => {
+      const nextFiles = transform(p.files);
+      const nextChanges = p.git.initialized
+        ? reconcileGitChanges(nextFiles, p.git.lastCommittedSnapshot, p.git.changes)
+        : p.git.changes;
+      return {
+        ...p,
+        files: nextFiles,
+        git: { ...p.git, changes: nextChanges },
+      };
+    });
+    logActivity({
+      projectId: proj.id,
+      projectName: proj.name,
+      category: 'file',
+      action: actAction,
+      target: targetPath,
+      detail,
+    });
+  };
+
+  const handleSetBackgroundImage = useCallback(
+    async (file: File) => {
+      if (!file.type.startsWith('image/')) {
+        notify('Unsupported file', 'Please choose an image file (PNG, JPG, WebP, etc.).', 'error');
+        return;
+      }
+      try {
+        const previousId = store.settings.backgroundImageId;
+        const meta = await saveNoteMedia(file, 'image');
+        handleUpdateSettings({
+          backgroundImageId: meta.id,
+          backgroundPresetId: undefined,
+          backgroundBlur: store.settings.backgroundBlur ?? 24,
+        });
+        if (previousId) {
+          deleteNoteMedia(previousId).catch(() => {});
+        }
+        notify('Background updated', 'Applied blurred cover backdrop across AVEN.', 'success');
+      } catch (err) {
+        notify(
+          'Could not set background',
+          err instanceof Error ? err.message : 'Failed to store image.',
+          'error'
+        );
+      }
+    },
+    [store.settings.backgroundImageId, store.settings.backgroundBlur, handleUpdateSettings, notify]
+  );
+
+  const handleSelectBackgroundPreset = useCallback(
+    (presetId: string) => {
+      const url = getWallpaperPresetUrl(presetId);
+      if (!url) return;
+      const previousId = store.settings.backgroundImageId;
+      handleUpdateSettings({
+        backgroundPresetId: presetId,
+        backgroundImageId: undefined,
+        backgroundBlur: store.settings.backgroundBlur ?? 24,
+      });
+      setBackgroundImageUrl(url);
+      if (previousId) {
+        deleteNoteMedia(previousId).catch(() => {});
+      }
+      notify('Background updated', 'Applied curated wallpaper across AVEN.', 'success');
+    },
+    [store.settings.backgroundImageId, store.settings.backgroundBlur, handleUpdateSettings, notify]
+  );
+
+  const handleRemoveBackgroundImage = useCallback(() => {
+    const previousId = store.settings.backgroundImageId;
+    handleUpdateSettings({ backgroundImageId: undefined, backgroundPresetId: undefined });
+    setBackgroundImageUrl(null);
+    if (previousId) {
+      deleteNoteMedia(previousId).catch(() => {});
+    }
+    notify('Background removed', 'Returned to the default solid canvas.', 'info');
+  }, [store.settings.backgroundImageId, handleUpdateSettings, notify]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!availableUpdate) return;
+    setInstallingUpdate(true);
+    try {
+      await installAppUpdate(availableUpdate);
+      notify('Update installed', `AVEN ${availableUpdate.version} is ready to restart.`, 'success');
+      setAvailableUpdate(null);
+      setUpdateBannerDismissed(true);
+    } catch (err) {
+      notify(
+        'Update failed',
+        err instanceof Error ? err.message : 'Could not install update.',
+        'error'
+      );
+    } finally {
+      setInstallingUpdate(false);
+    }
+  }, [availableUpdate, notify]);
+
+  const handleRequestExportArchive = useCallback(() => {
+    setPinError(null);
+    setPinModal({ mode: 'export' });
+  }, []);
+
+  const handleSelectImportArchive = useCallback(
+    async (file: File) => {
+      try {
+        const buffer = await file.arrayBuffer();
+        if (!hasAvenMagic(buffer)) {
+          notify(
+            'Invalid archive',
+            'Please select a valid PIN-protected AVEN archive (.aven).',
+            'error'
+          );
+          return;
+        }
+        setPinError(null);
+        setPinModal({ mode: 'import', fileName: file.name, buffer });
+      } catch {
+        notify('Import failed', 'Could not read the selected file.', 'error');
+      }
+    },
+    [notify]
+  );
+
+  const handlePinModalSubmit = useCallback(
+    async (pin: string) => {
+      if (!pinModal) return;
+      setPinBusy(true);
+      setPinError(null);
+      try {
+        if (pinModal.mode === 'export') {
+          const result = await exportWorkspaceArchive(store, pin);
+          triggerBlobDownload(result.blob, result.fileName);
+          setPinModal(null);
+          notify(
+            'Workspace.aven exported',
+            result.removedDirsCount > 0
+              ? `Encrypted with your 4-digit code. Excluded ${result.removedDirsCount} build folder(s) (${formatBytes(result.reclaimedBytes)}); kept .git.`
+              : 'Compressed and encrypted with your 4-digit code.',
+            'success'
+          );
+        } else if (pinModal.buffer) {
+          const imported = await decryptWorkspaceArchive(pinModal.buffer, pin);
+          let nextSettings = { ...imported.state.settings };
+          if (imported.backgroundImageFile) {
+            try {
+              const savedBg = await saveNoteMedia(imported.backgroundImageFile, 'image');
+              nextSettings = { ...nextSettings, backgroundImageId: savedBg.id };
+            } catch {
+              nextSettings = { ...nextSettings, backgroundImageId: undefined };
+            }
+          }
+          setStore({
+            ...imported.state,
+            settings: nextSettings,
+          });
+          setActiveProjectId(null);
+          setSection('home');
+          setPinModal(null);
+          notify(
+            'Workspace restored',
+            `Loaded ${imported.state.projects.length} project(s) and ${imported.state.drafts?.length ?? 0} draft(s).`,
+            'success'
+          );
+        }
+      } catch (err) {
+        if (err instanceof InvalidPinError) {
+          setPinError(err.message);
+        } else {
+          setPinError(err instanceof Error ? err.message : 'Operation failed.');
+        }
+      } finally {
+        setPinBusy(false);
+      }
+    },
+    [pinModal, store, notify]
+  );
+
+  const sidebarNode = (
+    <Sidebar
+      activeSection={section}
+      activeProject={activeProject}
+      activeWorkspaceTab={workspaceTab}
+      collapsed={store.sidebarCollapsed}
+      onSelectSection={handleSelectSection}
+      onChangeWorkspaceTab={setWorkspaceTab}
+      onBackToLibrary={() => setActiveProjectId(null)}
+      onOpenSearch={() => setShowPalette(true)}
+    />
+  );
+
+  const shellEntranceClass = !shellRevealed
+    ? 'aven-shell-hidden'
+    : showLaunch
+      ? 'aven-shell-enter'
+      : 'aven-shell-ready';
+
+  const bgBlurPx = store.settings.backgroundBlur ?? 24;
+
+  return (
+    <div className="aven-window-frame h-full w-full">
+      {backgroundImageUrl && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-0 pointer-events-none overflow-hidden bg-[var(--bg-canvas)]"
+        >
+          <img
+            src={backgroundImageUrl}
+            alt=""
+            style={{ filter: `blur(${bgBlurPx}px)` }}
+            className="w-full h-full object-cover scale-[1.16]"
+          />
+          <div className="absolute inset-0 bg-[#ECEFF2]/58 dark:bg-[#0D1014]/64" />
+        </div>
+      )}
+
+      <div
+        className={`relative z-10 h-full w-full flex flex-col text-[var(--text-primary)] overflow-hidden ${
+          backgroundImageUrl ? 'aven-has-bg bg-transparent' : 'bg-[var(--bg-canvas)]'
+        } ${shellEntranceClass}`}
+      >
+        {/* Frameless Tauri Window Bar + Top-Right Window Controls */}
+        <div className="aven-stage-bar shrink-0">
+          <WindowBar
+            activeProject={activeProject}
+            latestProject={latestProject}
+            defaultEditor={defaultEditor}
+            onGoHome={() => handleSelectSection('home')}
+            onOpenProject={(id) => handleOpenProject(id, 'overview')}
+            onOpenEditor={(id) => handleOpenEditor(id)}
+            onOpenMobileMenu={() => setMobileNavOpen(true)}
+            onWindowAction={handleWindowAction}
+          />
+        </div>
+
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          {/* Desktop adaptive floating circle rail */}
+          <div className="hidden md:flex h-full aven-stage-rail">{sidebarNode}</div>
+
+          {/* Mobile drawer sidebar */}
+          {mobileNavOpen && (
+            <div className="fixed inset-0 z-40 flex md:hidden animate-fade-in">
+              <div className="fixed inset-0 bg-black/45" onClick={() => setMobileNavOpen(false)} />
+              <div className="relative z-50 h-full bg-[var(--bg-canvas)] border-r border-[var(--border-hairline)] shadow-[var(--shadow-overlay)]">{sidebarNode}</div>
+            </div>
+          )}
+
+          {/* Main viewport */}
+          <main className="flex-1 min-w-0 min-h-0 overflow-y-auto aven-stage-main">
+          <div key={activeProject ? `ws-${activeProject.id}` : `lib-${section}`} className={activeProject ? 'h-full aven-panel-in' : 'aven-panel-in'}>
+          {activeProject ? (
+            <ProjectWorkspace
+              project={activeProject}
+              activeTab={workspaceTab}
+              allProjects={store.projects}
+              activities={store.activities}
+              editors={store.settings.editors}
+              defaultEditorId={store.settings.defaultEditorId}
+              preferredShell={store.settings.preferredShell}
+              ignoredDirs={store.settings.ignoredDirs}
+              confirmBeforeFileDelete={store.settings.confirmBeforeFileDelete}
+              onChangeTab={setWorkspaceTab}
+              onOpenProject={(id) => handleOpenProject(id, 'overview')}
+              onOpenEditor={(editorId, filePath) => handleOpenEditor(activeProject.id, editorId, filePath)}
+              onToggleFavorite={() => handleToggleFavorite(activeProject.id)}
+              onUpdateProject={(patch) => updateProject(activeProject.id, (p) => ({ ...p, ...patch }))}
+              onEditProject={() => setEditingProject(activeProject)}
+              onToggleArchive={() => handleToggleArchive(activeProject.id)}
+              onUnregister={() => setUnregisterTarget(activeProject)}
+              onDeleteFiles={() => setDeleteFilesTarget(activeProject)}
+              onCopyPath={handleCopyText}
+              onCreateEntry={(parentPath, name, type) => {
+                const path = parentPath ? `${parentPath}/${name}` : name;
+                const now = new Date().toISOString();
+                const node: FileNode =
+                  type === 'folder'
+                    ? { id: makeId('dir'), name, type: 'folder', path, size: 0, updatedAt: now, children: [] }
+                    : {
+                        id: makeId('file'),
+                        name,
+                        type: 'file',
+                        path,
+                        content: '',
+                        size: 0,
+                        updatedAt: now,
+                      };
+                mutateProjectFiles(
+                  activeProject.id,
+                  (files) => insertNode(files, parentPath, node),
+                  type === 'folder' ? 'created folder' : 'created',
+                  path
+                );
+              }}
+              onSaveFile={(filePath, content) => {
+                mutateProjectFiles(
+                  activeProject.id,
+                  (files) => updateFileContent(files, filePath, content),
+                  'modified',
+                  filePath
+                );
+                notify('File saved', filePath, 'success');
+              }}
+              onRenameEntry={(targetPath, newName) => {
+                mutateProjectFiles(
+                  activeProject.id,
+                  (files) => renameNode(files, targetPath, newName),
+                  'renamed',
+                  `${targetPath} → ${newName}`
+                );
+              }}
+              onDeleteEntry={(targetPath) => {
+                mutateProjectFiles(
+                  activeProject.id,
+                  (files) => deleteNode(files, targetPath),
+                  'deleted',
+                  targetPath
+                );
+              }}
+              onSimulateExternalEdit={() => {
+                if (!store.settings.monitorExternalChanges) {
+                  notify('Monitoring disabled', 'Enable external monitoring in Settings → Files.', 'warning');
+                  return;
+                }
+                const target = activeProject.files.find((f) => f.type === 'file');
+                const noteLine = `\n// External change detected at ${new Date().toLocaleTimeString()}\n`;
+                if (target) {
+                  mutateProjectFiles(
+                    activeProject.id,
+                    (files) => updateFileContent(files, target.path, (target.content ?? '') + noteLine),
+                    'modified',
+                    target.path,
+                    'Filesystem change detected'
+                  );
+                  notify('External file change detected', target.path, 'info');
+                } else {
+                  const newPath = 'notes.txt';
+                  const now = new Date().toISOString();
+                  mutateProjectFiles(
+                    activeProject.id,
+                    (files) =>
+                      insertNode(files, '', {
+                        id: makeId('file'),
+                        name: newPath,
+                        type: 'file',
+                        path: newPath,
+                        content: noteLine.trim(),
+                        size: noteLine.length,
+                        updatedAt: now,
+                      }),
+                    'created',
+                    newPath,
+                    'Filesystem change detected'
+                  );
+                  notify('External file change detected', newPath, 'info');
+                }
+              }}
+              onRevealInSystem={(relPath) => {
+                notify('Reveal in file manager', `${activeProject.path}/${relPath}`, 'info');
+              }}
+              onAddTask={(task: ProjectTask) => {
+                updateProject(activeProject.id, (p) => ({ ...p, tasks: [task, ...p.tasks] }));
+                logActivity({
+                  projectId: activeProject.id,
+                  projectName: activeProject.name,
+                  category: 'task',
+                  action: 'added task',
+                  target: task.title,
+                });
+              }}
+              onUpdateTask={(taskId, patch) => {
+                const task = activeProject.tasks.find((t) => t.id === taskId);
+                updateProject(activeProject.id, (p) => ({
+                  ...p,
+                  tasks: p.tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t)),
+                }));
+                if (patch.status === 'done' && task) {
+                  logActivity({
+                    projectId: activeProject.id,
+                    projectName: activeProject.name,
+                    category: 'task',
+                    action: 'completed',
+                    target: task.title,
+                  });
+                }
+              }}
+              onDeleteTask={(taskId) => {
+                updateProject(activeProject.id, (p) => ({
+                  ...p,
+                  tasks: p.tasks.filter((t) => t.id !== taskId),
+                }));
+              }}
+              onReorderTasks={(nextTasks, movedTask, newStatus) => {
+                updateProject(activeProject.id, (p) => ({
+                  ...p,
+                  tasks: nextTasks,
+                }));
+                if (movedTask && newStatus === 'done') {
+                  logActivity({
+                    projectId: activeProject.id,
+                    projectName: activeProject.name,
+                    category: 'task',
+                    action: 'completed',
+                    target: movedTask.title,
+                  });
+                }
+              }}
+              onAddNote={(note: ProjectNote) => {
+                updateProject(activeProject.id, (p) => ({ ...p, notes: [note, ...p.notes] }));
+                logActivity({
+                  projectId: activeProject.id,
+                  projectName: activeProject.name,
+                  category: 'note',
+                  action: 'created note',
+                  target: note.title,
+                });
+              }}
+              onUpdateNote={(noteId, patch) => {
+                updateProject(activeProject.id, (p) => ({
+                  ...p,
+                  notes: p.notes.map((n) => (n.id === noteId ? { ...n, ...patch } : n)),
+                }));
+              }}
+              onDeleteNote={(noteId) => {
+                updateProject(activeProject.id, (p) => ({
+                  ...p,
+                  notes: p.notes.filter((n) => n.id !== noteId),
+                }));
+              }}
+              onGitInit={() => {
+                updateProject(activeProject.id, (p) => {
+                  const snapshot: Record<string, string> = {};
+                  const changes = reconcileGitChanges(p.files, snapshot, []);
+                  return {
+                    ...p,
+                    git: {
+                      initialized: true,
+                      branch: 'main',
+                      branches: ['main'],
+                      changes,
+                      commits: [],
+                      lastCommittedSnapshot: snapshot,
+                    },
+                  };
+                });
+                logActivity({
+                  projectId: activeProject.id,
+                  projectName: activeProject.name,
+                  category: 'git',
+                  action: 'initialized repository',
+                  target: 'main',
+                });
+                notify('Git initialized', `${activeProject.name} on branch main`, 'success');
+              }}
+              onGitToggleStage={(path) => {
+                updateProject(activeProject.id, (p) => ({
+                  ...p,
+                  git: {
+                    ...p.git,
+                    changes: p.git.changes.map((c) => (c.path === path ? { ...c, staged: !c.staged } : c)),
+                  },
+                }));
+              }}
+              onGitStageAll={() => {
+                updateProject(activeProject.id, (p) => ({
+                  ...p,
+                  git: { ...p.git, changes: p.git.changes.map((c) => ({ ...c, staged: true })) },
+                }));
+              }}
+              onGitUnstageAll={() => {
+                updateProject(activeProject.id, (p) => ({
+                  ...p,
+                  git: { ...p.git, changes: p.git.changes.map((c) => ({ ...c, staged: false })) },
+                }));
+              }}
+              onGitCommit={(message) => {
+                const staged = activeProject.git.changes.filter((c) => c.staged);
+                if (staged.length === 0) return;
+                const hash = Math.random().toString(16).slice(2, 9);
+                const now = new Date().toISOString();
+                updateProject(activeProject.id, (p) => {
+                  const nextSnap = { ...p.git.lastCommittedSnapshot };
+                  const currentMap = flattenFileMap(p.files);
+                  const stagedChanges = p.git.changes.filter((c) => c.staged);
+                  const commitFiles = stagedChanges.map((chg) => {
+                    const prev = chg.previousContent ?? nextSnap[chg.path] ?? '';
+                    const cur = chg.status === 'deleted' ? '' : (currentMap[chg.path] ?? chg.currentContent ?? '');
+                    return {
+                      path: chg.path,
+                      status: chg.status,
+                      previousContent: prev,
+                      currentContent: cur,
+                    };
+                  });
+                  for (const chg of stagedChanges) {
+                    if (chg.status === 'deleted') delete nextSnap[chg.path];
+                    else nextSnap[chg.path] = currentMap[chg.path] ?? '';
+                  }
+                  const remaining = reconcileGitChanges(p.files, nextSnap, []);
+                  return {
+                    ...p,
+                    git: {
+                      ...p.git,
+                      changes: remaining,
+                      lastCommittedSnapshot: nextSnap,
+                      commits: [
+                        {
+                          hash,
+                          message,
+                          author: store.settings.userName || 'You',
+                          createdAt: now,
+                          filesChanged: stagedChanges.length,
+                          files: commitFiles,
+                        },
+                        ...p.git.commits,
+                      ],
+                    },
+                  };
+                });
+                logActivity({
+                  projectId: activeProject.id,
+                  projectName: activeProject.name,
+                  category: 'git',
+                  action: 'committed',
+                  target: hash,
+                  detail: message,
+                });
+                notify('Commit created', `${hash} · ${message}`, 'success');
+              }}
+              onGitSwitchBranch={(branch) => {
+                updateProject(activeProject.id, (p) => ({ ...p, git: { ...p.git, branch } }));
+                notify('Switched branch', branch, 'info');
+              }}
+              onGitCreateBranch={(name) => {
+                updateProject(activeProject.id, (p) => ({
+                  ...p,
+                  git: {
+                    ...p.git,
+                    branch: name,
+                    branches: p.git.branches.includes(name) ? p.git.branches : [...p.git.branches, name],
+                  },
+                }));
+                logActivity({
+                  projectId: activeProject.id,
+                  projectName: activeProject.name,
+                  category: 'git',
+                  action: 'created branch',
+                  target: name,
+                });
+                notify('Branch created', name, 'success');
+              }}
+            />
+          ) : section === 'home' ? (
+            <HomeView
+              projects={store.projects}
+              activities={store.activities}
+              defaultEditor={defaultEditor}
+              onOpenProject={(id) => handleOpenProject(id, 'overview')}
+              onOpenEditor={(id) => handleOpenEditor(id)}
+              onToggleFavorite={handleToggleFavorite}
+              onCreateProject={() => setShowCreateModal(true)}
+              onImportProject={() => setShowImportModal(true)}
+              onOpenSearch={() => setShowPalette(true)}
+              onViewAllProjects={() => handleSelectSection('projects')}
+              onOpenProjectActivity={(id) => handleOpenProject(id, 'activity')}
+            />
+          ) : section === 'projects' ? (
+            <ProjectsView
+              projects={store.projects}
+              ignoredDirs={store.settings.ignoredDirs}
+              defaultEditor={defaultEditor}
+              onOpenProject={(id) => handleOpenProject(id, 'overview')}
+              onOpenEditor={(id) => handleOpenEditor(id)}
+              onToggleFavorite={handleToggleFavorite}
+              onEditProject={setEditingProject}
+              onToggleArchive={handleToggleArchive}
+              onUnregisterProject={setUnregisterTarget}
+              onDeleteProjectFiles={setDeleteFilesTarget}
+              onCreateProject={() => setShowCreateModal(true)}
+              onImportProject={() => setShowImportModal(true)}
+            />
+          ) : section === 'drafts' ? (
+            <DraftsView
+              drafts={store.drafts}
+              projects={store.projects}
+              onCreateDraft={() => {
+                setEditingDraft(null);
+                setDraftEditorOpen(true);
+              }}
+              onImportDraft={() => setShowDraftImport(true)}
+              onOpenAiPrompt={() => setShowAiPrompt(true)}
+              onEditDraft={(draft) => {
+                setEditingDraft(draft);
+                setDraftEditorOpen(true);
+              }}
+              onExportDraft={(draft) => handleExportDraftData(draft.data)}
+              onGenerateDraft={(draft) => setGeneratingDraft(draft)}
+              onDeleteDraft={(draft) => setDeleteDraftTarget(draft)}
+              onOpenProject={(id) => handleOpenProject(id, 'overview')}
+            />
+          ) : section === 'tasks' ? (
+            <GlobalTasksView
+              projects={store.projects}
+              onOpenProject={(id) => handleOpenProject(id, 'tasks')}
+              onAddTask={(projectId, task) => {
+                const proj = store.projects.find((p) => p.id === projectId);
+                if (!proj) return;
+                updateProject(projectId, (p) => ({ ...p, tasks: [task, ...p.tasks] }));
+                logActivity({
+                  projectId,
+                  projectName: proj.name,
+                  category: 'task',
+                  action: 'added task',
+                  target: task.title,
+                });
+              }}
+              onUpdateTask={(projectId, taskId, patch) => {
+                const proj = store.projects.find((p) => p.id === projectId);
+                const task = proj?.tasks.find((t) => t.id === taskId);
+                updateProject(projectId, (p) => ({
+                  ...p,
+                  tasks: p.tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t)),
+                }));
+                if (patch.status === 'done' && proj && task && task.status !== 'done') {
+                  logActivity({
+                    projectId,
+                    projectName: proj.name,
+                    category: 'task',
+                    action: 'completed',
+                    target: task.title,
+                  });
+                }
+              }}
+              onDeleteTask={(projectId, taskId) => {
+                updateProject(projectId, (p) => ({
+                  ...p,
+                  tasks: p.tasks.filter((t) => t.id !== taskId),
+                }));
+              }}
+            />
+          ) : (
+            <SettingsView
+              settings={store.settings}
+              backgroundImageUrl={backgroundImageUrl}
+              availableUpdate={availableUpdate}
+              installingUpdate={installingUpdate}
+              onUpdateSettings={handleUpdateSettings}
+              onSetBackgroundImage={handleSetBackgroundImage}
+              onSelectBackgroundPreset={handleSelectBackgroundPreset}
+              onRemoveBackgroundImage={handleRemoveBackgroundImage}
+              onInstallUpdate={handleInstallUpdate}
+              onRequestExportArchive={handleRequestExportArchive}
+              onSelectImportArchive={handleSelectImportArchive}
+              onResetWorkspace={() => setShowResetConfirm(true)}
+              onReplayLaunch={() => {
+                setShellRevealed(false);
+                setLaunchRunId((n) => n + 1);
+                setShowLaunch(true);
+              }}
+            />
+          )}
+          </div>
+        </main>
+      </div>
+
+      {/* Modals & Palettes */}
+      <CreateProjectModal
+        open={showCreateModal}
+        defaultProjectDir={store.settings.defaultProjectDir}
+        effectiveOs={effectiveOs}
+        onClose={() => setShowCreateModal(false)}
+        onCreate={handleCreateProject}
+      />
+
+      <ImportProjectModal
+        open={showImportModal}
+        defaultProjectDir={store.settings.defaultProjectDir}
+        effectiveOs={effectiveOs}
+        userName={store.settings.userName}
+        onClose={() => setShowImportModal(false)}
+        onImport={handleImportProject}
+      />
+
+      <EditProjectModal
+        project={editingProject}
+        editors={store.settings.editors}
+        onClose={() => setEditingProject(null)}
+        onSave={(id, patch) => {
+          updateProject(id, (p) => ({ ...p, ...patch }));
+          notify('Project updated', patch.name, 'success');
+        }}
+      />
+
+      <DraftEditorModal
+        open={draftEditorOpen}
+        draft={editingDraft}
+        onClose={() => setDraftEditorOpen(false)}
+        onSave={handleSaveDraft}
+        onExport={handleExportDraftData}
+      />
+
+      <DraftImportModal
+        open={showDraftImport}
+        onClose={() => setShowDraftImport(false)}
+        onImport={handleImportDraft}
+      />
+
+      <AiPromptModal
+        open={showAiPrompt}
+        onClose={() => setShowAiPrompt(false)}
+        onOpenImport={() => setShowDraftImport(true)}
+      />
+
+      <GenerateProjectModal
+        open={Boolean(generatingDraft)}
+        draft={generatingDraft}
+        existingProjects={store.projects}
+        defaultProjectDir={store.settings.defaultProjectDir}
+        effectiveOs={effectiveOs}
+        onClose={() => setGeneratingDraft(null)}
+        onGenerated={handleProjectGenerated}
+        onGenerationFailed={handleGenerationFailed}
+        onOpenProject={(id) => handleOpenProject(id, 'overview')}
+        onOpenEditor={(id) => handleOpenEditor(id)}
+        onOpenTerminal={(id) => handleOpenProject(id, 'terminal')}
+        onRevealFolder={(path) => notify('Reveal in file manager', path, 'info')}
+      />
+
+      <CommandPalette
+        open={showPalette}
+        projects={store.projects}
+        ignoredDirs={store.settings.ignoredDirs}
+        activeProjectId={activeProjectId}
+        onClose={() => setShowPalette(false)}
+        onNavigateLibrary={handleSelectSection}
+        onOpenProject={handleOpenProject}
+        onCreateProject={() => setShowCreateModal(true)}
+        onCreateDraft={() => {
+          setEditingDraft(null);
+          setDraftEditorOpen(true);
+        }}
+        onImportProject={() => setShowImportModal(true)}
+        onToggleTheme={handleToggleTheme}
+        onOpenEditor={(id) => handleOpenEditor(id)}
+      />
+
+      {/* Delete draft confirmation */}
+      <ConfirmDialog
+        open={Boolean(deleteDraftTarget)}
+        title="Delete draft?"
+        description={`"${deleteDraftTarget?.data.project.name || 'Untitled Draft'}" will be removed from Drafts. Any project already generated from it remains untouched.`}
+        confirmLabel="Delete Draft"
+        destructive
+        onCancel={() => setDeleteDraftTarget(null)}
+        onConfirm={() => {
+          if (deleteDraftTarget) {
+            setStore((prev) => ({
+              ...prev,
+              drafts: prev.drafts.filter((d) => d.id !== deleteDraftTarget.id),
+            }));
+            notify('Draft deleted', deleteDraftTarget.data.project.name || 'Untitled Draft');
+          }
+          setDeleteDraftTarget(null);
+        }}
+      />
+
+      {/* Remove from AVEN (non-destructive) */}
+      <ConfirmDialog
+        open={Boolean(unregisterTarget)}
+        title="Remove project from AVEN?"
+        description={`"${unregisterTarget?.name ?? ''}" will be unregistered from your library. Its actual folder at ${unregisterTarget?.path ?? ''} will NOT be deleted.`}
+        confirmLabel="Remove from AVEN"
+        onCancel={() => setUnregisterTarget(null)}
+        onConfirm={() => {
+          if (unregisterTarget) {
+            setStore((prev) => ({
+              ...prev,
+              projects: prev.projects.filter((p) => p.id !== unregisterTarget.id),
+            }));
+            if (activeProjectId === unregisterTarget.id) setActiveProjectId(null);
+            notify('Removed from AVEN', `${unregisterTarget.name} folder kept on disk`);
+          }
+          setUnregisterTarget(null);
+        }}
+      />
+
+      {/* Permanent deletion with explicit typed confirmation */}
+      <ConfirmDialog
+        open={Boolean(deleteFilesTarget)}
+        title="Delete project files?"
+        description={`This permanently removes "${deleteFilesTarget?.name ?? ''}" and all of its files from ${deleteFilesTarget?.path ?? ''}. This action cannot be undone.`}
+        confirmLabel="Delete Permanently"
+        destructive
+        requireTypedText={deleteFilesTarget?.slug}
+        typedLabel={`Type "${deleteFilesTarget?.slug ?? ''}" to confirm deletion`}
+        onCancel={() => setDeleteFilesTarget(null)}
+        onConfirm={() => {
+          if (deleteFilesTarget) {
+            setStore((prev) => ({
+              ...prev,
+              projects: prev.projects.filter((p) => p.id !== deleteFilesTarget.id),
+              activities: prev.activities.filter((a) => a.projectId !== deleteFilesTarget.id),
+            }));
+            if (activeProjectId === deleteFilesTarget.id) setActiveProjectId(null);
+            notify('Project deleted', deleteFilesTarget.name, 'warning');
+          }
+          setDeleteFilesTarget(null);
+        }}
+      />
+
+      {/* Archive project confirmation with OS path & build artifact summary */}
+      <ConfirmDialog
+        open={Boolean(archiveTarget)}
+        title="Archive project?"
+        description={(() => {
+          if (!archiveTarget) return '';
+          const dest = getArchivedProjectPath(
+            archiveTarget.slug,
+            effectiveOs,
+            store.settings.userName
+          );
+          const { removedDirs, reclaimedBytes } = pruneBuildArtifacts(
+            archiveTarget.files,
+            store.settings.ignoredDirs
+          );
+          const cleanNote =
+            removedDirs.length > 0
+              ? ` Before moving, ${removedDirs.length} build/dependency folder(s) (${formatBytes(reclaimedBytes)}) will be removed.`
+              : ' Build folders such as node_modules, dist, build, .next, and target are stripped before moving.';
+          return `"${archiveTarget.name}" will move to ${dest}.${cleanNote} Your .git history stays intact so restoring brings everything back.`;
+        })()}
+        confirmLabel="Archive Project"
+        onCancel={() => setArchiveTarget(null)}
+        onConfirm={handleConfirmArchive}
+      />
+
+      {/* Reset workspace data confirmation */}
+      <ConfirmDialog
+        open={showResetConfirm}
+        title="Reset everything to zero?"
+        description="This permanently deletes all projects, drafts, tasks, notes, stored media, background image, and settings, leaving a completely fresh empty workspace."
+        confirmLabel="Reset Everything"
+        destructive
+        onCancel={() => setShowResetConfirm(false)}
+        onConfirm={() => {
+          clearAllNoteMedia().catch(() => {});
+          const fresh = resetStore();
+          setStore(fresh);
+          setBackgroundImageUrl(null);
+          setActiveProjectId(null);
+          setSection('home');
+          setShowResetConfirm(false);
+          notify('Workspace reset', 'Started with a fresh empty workspace.', 'info');
+        }}
+      />
+
+      <WorkspacePinModal
+        open={Boolean(pinModal)}
+        mode={pinModal?.mode ?? 'export'}
+        fileName={pinModal?.fileName}
+        projectCount={store.projects.length}
+        draftCount={store.drafts.length}
+        busy={pinBusy}
+        error={pinError}
+        onClose={() => {
+          if (!pinBusy) {
+            setPinModal(null);
+            setPinError(null);
+          }
+        }}
+        onSubmit={handlePinModalSubmit}
+      />
+
+      {availableUpdate && !updateBannerDismissed && !showLaunch && (
+        <UpdateBanner
+          update={availableUpdate}
+          installing={installingUpdate}
+          onInstall={handleInstallUpdate}
+          onDismiss={() => setUpdateBannerDismissed(true)}
+        />
+      )}
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </div>
+
+      {showLaunch && (
+        <LaunchReveal
+          key={launchRunId}
+          onRevealStart={() => setShellRevealed(true)}
+          onComplete={() => setShowLaunch(false)}
+        />
+      )}
+    </div>
+  );
+}

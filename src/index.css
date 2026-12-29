@@ -1,0 +1,912 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  /* 60-30-10 Tinted Neutrals (subtle cool slate-sage hue, zero pure #000/#FFF) */
+  --bg-canvas: #ECEFF2;
+  --bg-sidebar: #ECEFF2;
+  --bg-surface: #F9FAFB;
+  --bg-subtle: #E2E6EB;
+  --bg-hover: rgba(17, 20, 24, 0.048);
+  --bg-active: rgba(17, 20, 24, 0.088);
+  --border-hairline: rgba(17, 20, 24, 0.085);
+  --border-strong: rgba(17, 20, 24, 0.17);
+
+  /* 4-Level Text Hierarchy */
+  --text-primary: #111418;
+  --text-secondary: #4D5562;
+  --text-muted: #76808F;
+  --text-disabled: #A0A8B4;
+
+  /* Brand & Ink Surfaces */
+  --accent: #13171C;
+  --accent-hover: #242B33;
+  --accent-fg: #F7F9FA;
+  --accent-soft: #E4E8ED;
+  --accent-text: #111418;
+  --lime: #B7F452;
+  --lime-hover: #A8EA3D;
+  --lime-ink: #111418;
+  --lime-gradient: linear-gradient(135deg, #C2F863 0%, #B1EF47 100%);
+  --ink-bar: #13171C;
+  --ink-bar-fg: #F5F7F9;
+
+  /* Unified Overlay Depth (cards stay flat + 1px hairline border; only floating layers elevate) */
+  --shadow-overlay: 0 18px 40px -12px rgba(17, 20, 24, 0.14), 0 4px 12px -4px rgba(17, 20, 24, 0.07);
+
+  /* Signature Motion Physics */
+  --ease-signature: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 160ms;
+  --dur-base: 220ms;
+
+  /* Concentric Radius Tokens */
+  --radius-card: 24px;
+  --radius-panel: 20px;
+  --radius-inner: 12px;
+  --radius-control: 8px;
+
+  /* Terminal & Syntax Editor */
+  --terminal-bg: #101318;
+  --terminal-header: #161A21;
+  --terminal-border: rgba(238, 241, 245, 0.08);
+  --terminal-text: #E6E9EF;
+  --editor-bg: #F6F8FA;
+  --editor-line-active: rgba(17, 20, 24, 0.035);
+  --editor-gutter-text: #949CAB;
+  --editor-gutter-active: #111418;
+  --editor-text: #181C22;
+  --editor-caret: #111418;
+  --syn-keyword: #C2255C;
+  --syn-decorator: #9C36B5;
+  --syn-fn: #3D7A00;
+  --syn-type: #9A5B00;
+  --syn-string: #B45309;
+  --syn-number: #1F7A4D;
+  --syn-comment: #858E9D;
+  --syn-prop: #0369A1;
+  --syn-tag: #C2410C;
+  --syn-punct: #687180;
+}
+
+.dark {
+  --bg-canvas: #0D1014;
+  --bg-sidebar: #0D1014;
+  --bg-surface: #15191F;
+  --bg-subtle: #1E242C;
+  --bg-hover: rgba(238, 241, 245, 0.055);
+  --bg-active: rgba(238, 241, 245, 0.105);
+  --border-hairline: rgba(238, 241, 245, 0.085);
+  --border-strong: rgba(238, 241, 245, 0.175);
+
+  --text-primary: #EEF1F5;
+  --text-secondary: #9AA3B2;
+  --text-muted: #6B7484;
+  --text-disabled: #49505C;
+
+  --accent: #EDF1F6;
+  --accent-hover: #DCE3EC;
+  --accent-fg: #0D1014;
+  --accent-soft: rgba(238, 241, 245, 0.09);
+  --accent-text: #EEF1F5;
+  --lime: #B7F452;
+  --lime-hover: #C5F96E;
+  --lime-ink: #111418;
+  --lime-gradient: linear-gradient(135deg, #C2F863 0%, #B1EF47 100%);
+  --ink-bar: #181D24;
+  --ink-bar-fg: #EEF1F5;
+
+  --shadow-overlay: 0 22px 48px -12px rgba(5, 7, 10, 0.58), 0 6px 16px -4px rgba(5, 7, 10, 0.36);
+
+  --terminal-bg: #090B0E;
+  --terminal-header: #11151B;
+  --terminal-border: rgba(238, 241, 245, 0.075);
+  --terminal-text: #E6E9EF;
+  --editor-bg: #12151B;
+  --editor-line-active: rgba(183, 244, 82, 0.055);
+  --editor-gutter-text: #565E6B;
+  --editor-gutter-active: #B7F452;
+  --editor-text: #E6E9EF;
+  --editor-caret: #B7F452;
+  --syn-keyword: #F06A7E;
+  --syn-decorator: #E579B8;
+  --syn-fn: #B7F452;
+  --syn-type: #F4C95D;
+  --syn-string: #F2A65A;
+  --syn-number: #C7F27A;
+  --syn-comment: #6B7382;
+  --syn-prop: #7FC7FF;
+  --syn-tag: #FF8A7A;
+  --syn-punct: #8F97A6;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── Tauri desktop window chrome ──────────────────────────────────────
+   The native window is transparent + undecorated. When unmaximized we
+   paint subtle rounded corners + a hairline inside .aven-window-frame;
+   when maximized/fullscreen the frame goes flush (radius 0, no border).
+   The frame's transform makes it the containing block for `fixed`
+   descendants so modals/overlays clip to the rounded corners too. */
+html[data-aven-tauri='true'] body,
+html[data-aven-tauri='true'] #root {
+  background-color: transparent;
+}
+
+html[data-aven-tauri='true'] .aven-window-frame {
+  overflow: hidden;
+  transform: translateZ(0);
+}
+
+html[data-aven-tauri='true'][data-aven-window='framed'] .aven-window-frame {
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--border-hairline);
+}
+
+html[data-aven-tauri='true'][data-aven-window='framed'] #aven-boot-shell {
+  border-radius: 14px;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Unified Iconography: single stroke weight & rounded caps matching DM Sans */
+svg.lucide {
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Unified Focus Ring */
+button:focus-visible,
+[role="button"]:focus-visible,
+a:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+
+/* Ultra-quiet native scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+*:hover {
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 9999px;
+}
+
+*:hover::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Unified Interaction Physics & Elevation Primitives */
+.aven-press {
+  transition-property: transform, background-color, border-color, color, opacity;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease-signature);
+}
+
+.aven-press:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.aven-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+
+.aven-overlay {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-overlay);
+}
+
+.aven-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.btn-primary {
+  background-color: var(--accent);
+  color: var(--accent-fg);
+  transition-property: transform, background-color, opacity;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease-signature);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* Sculpted cutout corner notch aligned to 24px card radius */
+.card-notch {
+  position: relative;
+}
+
+.card-notch::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 56px;
+  width: 24px;
+  height: 24px;
+  border-top-right-radius: 24px;
+  box-shadow: 10px -10px 0 10px var(--bg-canvas);
+  pointer-events: none;
+}
+
+.card-notch::after {
+  content: "";
+  position: absolute;
+  top: 56px;
+  right: 0;
+  width: 24px;
+  height: 24px;
+  border-top-right-radius: 24px;
+  box-shadow: 10px -10px 0 10px var(--bg-canvas);
+  pointer-events: none;
+}
+
+.hatch-bar {
+  background-color: var(--bg-surface);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(17, 20, 24, 0.085) 0,
+    rgba(17, 20, 24, 0.085) 1.5px,
+    transparent 1.5px,
+    transparent 7px
+  );
+}
+
+.dark .hatch-bar {
+  background-color: var(--bg-subtle);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(238, 241, 245, 0.095) 0,
+    rgba(238, 241, 245, 0.095) 1.5px,
+    transparent 1.5px,
+    transparent 7px
+  );
+}
+
+.hatch-overlay {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(17, 20, 24, 0.13) 0,
+    rgba(17, 20, 24, 0.13) 1.5px,
+    transparent 1.5px,
+    transparent 6px
+  );
+}
+
+.dark .hatch-overlay {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(238, 241, 245, 0.16) 0,
+    rgba(238, 241, 245, 0.16) 1.5px,
+    transparent 1.5px,
+    transparent 6px
+  );
+}
+
+.hatch-overlay-light {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(247, 249, 250, 0.22) 0,
+    rgba(247, 249, 250, 0.22) 1.5px,
+    transparent 1.5px,
+    transparent 6px
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes card-swap {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-modal-in {
+  animation: modal-in 200ms var(--ease-signature) forwards;
+}
+
+.animate-fade-in {
+  animation: fade-in 180ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.aven-panel-in {
+  animation: panel-in 220ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+.aven-card-swap {
+  animation: card-swap 200ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+/* Smooth horizontal sliding reveal (pushes sibling controls smoothly aside) */
+.aven-reveal-x {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  margin-left: -0.5rem;
+  pointer-events: none;
+  transition:
+    grid-template-columns 280ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 220ms cubic-bezier(0.4, 0, 0.2, 1),
+    margin-left 280ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.aven-reveal-x[data-open="true"] {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  margin-left: 0;
+  pointer-events: auto;
+}
+
+.aven-reveal-x > .aven-reveal-x-inner {
+  overflow: hidden;
+  min-width: 0;
+  transform: translateX(-8px);
+  transition: transform 280ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.aven-reveal-x[data-open="true"] > .aven-reveal-x-inner {
+  transform: translateX(0);
+}
+
+/* Smooth vertical sliding reveal for filter bars & disclosure panels */
+.aven-reveal-y {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.aven-reveal-y[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.aven-reveal-y > .aven-reveal-y-inner {
+  overflow: hidden;
+  min-height: 0;
+  transform: translateY(-4px);
+  transition: transform 260ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.aven-reveal-y[data-open="true"] > .aven-reveal-y-inner {
+  transform: translateY(0);
+}
+
+@keyframes aven-breathe {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 1;
+  }
+}
+
+.aven-boot-pulse {
+  animation: aven-breathe 1.6s var(--ease-signature) infinite;
+}
+
+.aven-shell-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.aven-shell-hidden .aven-stage-bar {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.aven-shell-hidden .aven-stage-rail {
+  opacity: 0;
+  transform: translateX(-10px);
+}
+
+.aven-shell-hidden .aven-stage-main {
+  opacity: 0;
+  transform: translateY(16px) scale(0.99);
+}
+
+.aven-shell-enter {
+  opacity: 1;
+  transition: opacity 480ms var(--ease-signature);
+}
+
+.aven-shell-enter .aven-stage-bar {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 540ms var(--ease-signature) 40ms,
+    transform 600ms var(--ease-signature) 40ms;
+}
+
+.aven-shell-enter .aven-stage-rail {
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 560ms var(--ease-signature) 90ms,
+    transform 620ms var(--ease-signature) 90ms;
+}
+
+.aven-shell-enter .aven-stage-main {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 640ms var(--ease-signature) 130ms,
+    transform 700ms var(--ease-signature) 130ms;
+}
+
+.aven-shell-ready,
+.aven-shell-ready .aven-stage-bar,
+.aven-shell-ready .aven-stage-rail,
+.aven-shell-ready .aven-stage-main {
+  opacity: 1;
+  transform: none;
+}
+
+/* ============================================================================
+   AVEN Custom Video.js Skin (.vjs-aven)
+   Concentric 16px outer / 10px inset / 12px floating glass bar + lime accent
+   ============================================================================ */
+.aven-video-shell .video-js.vjs-aven {
+  width: 100%;
+  height: 100%;
+  background-color: #0D1014;
+  color: #EEF1F5;
+  font-family: var(--font-sans);
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+.video-js.vjs-aven video {
+  object-fit: contain;
+  background-color: #0D1014;
+}
+
+/* Centered frosted circular big play button */
+.video-js.vjs-aven .vjs-big-play-button {
+  top: 50%;
+  left: 50%;
+  width: 58px;
+  height: 58px;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  border: 1px solid rgba(238, 241, 245, 0.2);
+  background-color: rgba(17, 21, 27, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #EEF1F5;
+  font-size: 28px;
+  line-height: 56px;
+  box-shadow: 0 12px 30px -10px rgba(5, 7, 10, 0.65);
+  transition:
+    transform 180ms var(--ease-signature),
+    background-color 180ms var(--ease-signature),
+    border-color 180ms var(--ease-signature),
+    color 180ms var(--ease-signature),
+    opacity 180ms var(--ease-signature);
+}
+
+.video-js.vjs-aven .vjs-big-play-button .vjs-icon-placeholder::before {
+  line-height: 56px;
+  text-align: center;
+  padding-left: 2px;
+}
+
+.video-js.vjs-aven:hover .vjs-big-play-button,
+.video-js.vjs-aven .vjs-big-play-button:focus-visible {
+  background-color: var(--lime);
+  border-color: var(--lime);
+  color: var(--lime-ink);
+  transform: translate(-50%, -50%) scale(1.06);
+  outline: none;
+}
+
+.video-js.vjs-aven .vjs-big-play-button:active {
+  transform: translate(-50%, -50%) scale(0.96);
+}
+
+.video-js.vjs-aven.vjs-has-started.vjs-playing .vjs-big-play-button,
+.video-js.vjs-aven.vjs-has-started .vjs-big-play-button {
+  display: none;
+}
+
+/* Floating frosted control bar */
+.video-js.vjs-aven .vjs-control-bar {
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: auto;
+  height: 42px;
+  padding: 0 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(238, 241, 245, 0.12);
+  background: rgba(17, 21, 27, 0.8);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 12px 28px -10px rgba(5, 7, 10, 0.6);
+  align-items: center;
+  transition:
+    opacity 220ms var(--ease-signature),
+    transform 220ms var(--ease-signature),
+    visibility 220ms var(--ease-signature);
+}
+
+.video-js.vjs-aven.vjs-user-inactive.vjs-playing .vjs-control-bar {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.video-js.vjs-aven.vjs-fullscreen .vjs-control-bar {
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+}
+
+/* Control bar buttons */
+.video-js.vjs-aven .vjs-button {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: #C8D0DC;
+  transition:
+    background-color 140ms var(--ease-signature),
+    color 140ms var(--ease-signature);
+}
+
+.video-js.vjs-aven .vjs-button:hover {
+  background-color: rgba(238, 241, 245, 0.1);
+  color: #EEF1F5;
+}
+
+.video-js.vjs-aven .vjs-button:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 1px;
+}
+
+.video-js.vjs-aven .vjs-button > .vjs-icon-placeholder::before {
+  font-size: 17px;
+  line-height: 32px;
+}
+
+.video-js.vjs-aven .vjs-play-control.vjs-playing:hover,
+.video-js.vjs-aven .vjs-play-control.vjs-paused:hover {
+  color: var(--lime);
+}
+
+/* Timestamps in JetBrains Mono */
+.video-js.vjs-aven .vjs-current-time,
+.video-js.vjs-aven .vjs-duration,
+.video-js.vjs-aven .vjs-time-divider {
+  display: flex;
+  align-items: center;
+  padding: 0 3px;
+  min-width: auto;
+  height: 32px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.video-js.vjs-aven .vjs-current-time {
+  color: #EEF1F5;
+  padding-left: 6px;
+}
+
+.video-js.vjs-aven .vjs-time-divider,
+.video-js.vjs-aven .vjs-duration {
+  color: #8B95A7;
+}
+
+.video-js.vjs-aven .vjs-duration {
+  padding-right: 8px;
+}
+
+/* Progress scrubber */
+.video-js.vjs-aven .vjs-progress-control {
+  flex: 1 1 auto;
+  min-width: 60px;
+  height: 32px;
+  padding: 0 6px;
+}
+
+.video-js.vjs-aven .vjs-progress-holder {
+  height: 4px;
+  border-radius: 9999px;
+  background-color: rgba(238, 241, 245, 0.16);
+  transition: height 140ms var(--ease-signature);
+}
+
+.video-js.vjs-aven .vjs-progress-control:hover .vjs-progress-holder {
+  height: 6px;
+}
+
+.video-js.vjs-aven .vjs-load-progress {
+  border-radius: 9999px;
+  background: rgba(238, 241, 245, 0.22);
+}
+
+.video-js.vjs-aven .vjs-load-progress div {
+  background: rgba(238, 241, 245, 0.28);
+  border-radius: 9999px;
+}
+
+.video-js.vjs-aven .vjs-play-progress {
+  border-radius: 9999px;
+  background: var(--lime);
+}
+
+.video-js.vjs-aven .vjs-play-progress::before {
+  font-size: 11px;
+  top: 50%;
+  right: -5.5px;
+  transform: translateY(-50%) scale(0);
+  color: var(--lime);
+  transition: transform 140ms var(--ease-signature);
+}
+
+.video-js.vjs-aven .vjs-progress-control:hover .vjs-play-progress::before {
+  transform: translateY(-50%) scale(1);
+}
+
+/* Hover time tooltip */
+.video-js.vjs-aven .vjs-mouse-display .vjs-time-tooltip,
+.video-js.vjs-aven .vjs-play-progress .vjs-time-tooltip {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(238, 241, 245, 0.14);
+  background-color: rgba(17, 21, 27, 0.92);
+  color: #EEF1F5;
+  top: -30px;
+}
+
+/* Volume panel */
+.video-js.vjs-aven .vjs-volume-panel {
+  height: 32px;
+  align-items: center;
+  width: auto;
+  transition: width 180ms var(--ease-signature);
+}
+
+.video-js.vjs-aven .vjs-volume-panel .vjs-volume-control.vjs-volume-horizontal {
+  height: 32px;
+  align-items: center;
+  display: flex;
+}
+
+.video-js.vjs-aven .vjs-volume-bar.vjs-slider-horizontal {
+  height: 3px;
+  margin: 0 6px 0 2px;
+  border-radius: 9999px;
+  background-color: rgba(238, 241, 245, 0.22);
+}
+
+.video-js.vjs-aven .vjs-volume-level {
+  border-radius: 9999px;
+  background-color: var(--lime);
+}
+
+.video-js.vjs-aven .vjs-volume-level::before {
+  font-size: 9px;
+  top: 50%;
+  right: -4px;
+  transform: translateY(-50%);
+  color: var(--lime);
+}
+
+/* Playback rate chip & menu matching AvenSelect terminal style */
+.video-js.vjs-aven .vjs-playback-rate {
+  width: auto;
+  min-width: 38px;
+}
+
+.video-js.vjs-aven .vjs-playback-rate .vjs-playback-rate-value {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 32px;
+  color: #C8D0DC;
+}
+
+.video-js.vjs-aven .vjs-playback-rate:hover .vjs-playback-rate-value {
+  color: #EEF1F5;
+}
+
+.video-js.vjs-aven .vjs-menu-button-popup .vjs-menu {
+  bottom: 38px;
+  left: auto;
+  right: 0;
+  width: 76px;
+  margin: 0;
+}
+
+.video-js.vjs-aven .vjs-menu-button-popup .vjs-menu .vjs-menu-content {
+  background-color: rgba(17, 21, 27, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(238, 241, 245, 0.14);
+  border-radius: 12px;
+  padding: 4px;
+  box-shadow: 0 18px 40px -12px rgba(5, 7, 10, 0.65);
+  max-height: 200px;
+}
+
+.video-js.vjs-aven .vjs-menu li.vjs-menu-item {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  color: #C8D0DC;
+  text-transform: none;
+  transition: background-color 120ms var(--ease-signature), color 120ms var(--ease-signature);
+}
+
+.video-js.vjs-aven .vjs-menu li.vjs-menu-item:hover,
+.video-js.vjs-aven .vjs-menu li.vjs-menu-item:focus {
+  background-color: rgba(238, 241, 245, 0.1);
+  color: #EEF1F5;
+}
+
+.video-js.vjs-aven .vjs-menu li.vjs-selected,
+.video-js.vjs-aven .vjs-menu li.vjs-selected:hover,
+.video-js.vjs-aven .vjs-menu li.vjs-selected:focus {
+  background-color: rgba(183, 244, 82, 0.16);
+  color: var(--lime);
+  font-weight: 600;
+}
+
+/* Loading spinner tinted lime */
+.video-js.vjs-aven .vjs-loading-spinner {
+  border-color: rgba(183, 244, 82, 0.25);
+}
+
+.video-js.vjs-aven .vjs-loading-spinner::before,
+.video-js.vjs-aven .vjs-loading-spinner::after {
+  border-top-color: var(--lime);
+}
+
+.video-js.vjs-aven .vjs-control-bar .vjs-icon-placeholder::before {
+  text-shadow: none;
+}
+
+/* Compact responsive polish on narrower Split panes */
+@media (max-width: 520px) {
+  .video-js.vjs-aven .vjs-volume-panel .vjs-volume-control,
+  .video-js.vjs-aven .vjs-picture-in-picture-control {
+    display: none;
+  }
+}
+
+/* ============================================================================
+   Custom Blurred Background Image Mode (.aven-has-bg)
+   Keeps cards, sidebar, and text razor-sharp and legible over any image
+   ============================================================================ */
+.aven-has-bg {
+  --bg-surface: rgba(249, 250, 251, 0.78);
+  --bg-subtle: rgba(226, 230, 235, 0.68);
+  --border-hairline: rgba(17, 20, 24, 0.11);
+}
+
+.dark .aven-has-bg {
+  --bg-surface: rgba(21, 25, 31, 0.74);
+  --bg-subtle: rgba(30, 36, 44, 0.68);
+  --border-hairline: rgba(238, 241, 245, 0.11);
+}
+
+.aven-has-bg .aven-surface,
+.aven-has-bg .aven-overlay,
+.aven-has-bg .card-notch,
+.aven-has-bg header button,
+.aven-has-bg aside button {
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.aven-has-bg .card-notch::before,
+.aven-has-bg .card-notch::after {
+  box-shadow: none;
+}
+
+.aven-has-bg .card-notch > div:first-child {
+  background-color: transparent;
+}

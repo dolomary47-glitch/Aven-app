@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AVEN — Personal Developer Workspace</title>
+    <meta name="description" content="A space for everything you build. Centralize, organize, and interact with your local software development projects." />
+    <meta property="og:title" content="AVEN — Personal Developer Workspace" />
+    <meta property="og:description" content="A space for everything you build. Centralize, organize, and interact with your local software development projects." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('aven_workspace_store_v2');
+          var theme = 'light';
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && parsed.settings && parsed.settings.theme) {
+              theme = parsed.settings.theme;
+            }
+          }
+          var isDark =
+            theme === 'dark' ||
+            (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (isDark) document.documentElement.classList.add('dark');
+          if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
+            document.documentElement.setAttribute('data-aven-tauri', 'true');
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      #aven-boot-shell {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #ECEFF2;
+        transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      html.dark #aven-boot-shell {
+        background: #0D1014;
+      }
+      #aven-boot-core {
+        width: 10px;
+        height: 10px;
+        border-radius: 9999px;
+        background: #B7F452;
+        box-shadow: 0 0 24px rgba(183, 244, 82, 0.55);
+      }
+    </style>
+  </head>
+  <body class="antialiased selection:bg-[#B7F452]/55 selection:text-[#111418]">
+    <div id="aven-boot-shell" aria-hidden="true">
+      <div id="aven-boot-core"></div>
+    </div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

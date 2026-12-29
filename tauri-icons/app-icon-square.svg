@@ -1,0 +1,40 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="aven-bg-sq" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E252E" />
+      <stop offset="52%" stop-color="#13181E" />
+      <stop offset="100%" stop-color="#0B0E12" />
+    </linearGradient>
+    <radialGradient id="aven-glow-sq" cx="512" cy="512" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B7F452" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#B7F452" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#B7F452" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="aven-lime-sq" cx="50%" cy="40%" r="65%">
+      <stop offset="0%" stop-color="#D3FC7A" />
+      <stop offset="100%" stop-color="#A8EA3D" />
+    </radialGradient>
+    <linearGradient id="aven-mark-sq" x1="280" y1="240" x2="760" y2="780" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F7F9FB" />
+      <stop offset="100%" stop-color="#DCE2EA" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#aven-bg-sq)" />
+  <rect width="1024" height="1024" fill="url(#aven-glow-sq)" />
+  <circle cx="512" cy="512" r="345" stroke="#EEF1F5" stroke-opacity="0.05" stroke-width="2.5" stroke-dasharray="10 14" />
+
+  <g transform="translate(512 512) scale(25.5) translate(-14.15 -13.25)">
+    <path
+      d="M16.8 11.4L19.6 9M17.4 16L20.5 18.2M10.4 15.5L8.4 16.6"
+      stroke="url(#aven-mark-sq)"
+      stroke-width="2.1"
+      stroke-linecap="round"
+    />
+    <circle cx="14" cy="14" r="4.2" fill="url(#aven-mark-sq)" />
+    <circle cx="21.5" cy="7.5" r="2.7" fill="url(#aven-mark-sq)" />
+    <circle cx="22.5" cy="19.5" r="2.2" fill="url(#aven-mark-sq)" />
+    <circle cx="6.2" cy="17.8" r="2.6" fill="url(#aven-mark-sq)" />
+    <circle cx="14" cy="14" r="1.55" fill="url(#aven-lime-sq)" />
+  </g>
+</svg>

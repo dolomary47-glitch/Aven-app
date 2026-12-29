@@ -1,0 +1,101 @@
+//! AVEN desktop backend.
+//!
+//! Module layout:
+//! - `error`     — unified `AvenError` serialized to the frontend
+//! - `state`     — thread-safe shared `AppState`
+//! - `platform`  — OS-specific directory helpers
+//! - `commands`  — Tauri command domains (populated phase by phase)
+
+mod commands;
+mod error;
+mod platform;
+mod state;
+
+use state::AppState;
+use tauri::{Manager, WebviewWindow};
+
+/// If the restored window geometry lands fully outside every connected
+/// monitor (e.g. an unplugged display), recenter it. Runs once at setup,
+/// after `tauri-plugin-window-state` has restored the saved rect.
+fn ensure_window_on_screen(
+    app: &tauri::AppHandle,
+    window: &WebviewWindow,
+) -> Result<(), error::AvenError> {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let pos = window.outer_position()?;
+    // Compare in logical coordinates so mixed-DPI monitor layouts work.
+    let (wx, wy) = (pos.x as f64 / scale, pos.y as f64 / scale);
+
+    let monitors = app.available_monitors()?;
+    if monitors.is_empty() {
+        return Ok(());
+    }
+
+    let on_screen = monitors.iter().any(|m| {
+        let mpos = m.position();
+        let msize = m.size();
+        let mscale = m.scale_factor();
+        let (mx, my) = (mpos.x as f64 / mscale, mpos.y as f64 / mscale);
+        let (mw, mh) = (
+            msize.width as f64 / mscale,
+            msize.height as f64 / mscale,
+        );
+        // The window's top-left corner must land inside some monitor.
+        wx >= mx - 1.0 && wx < mx + mw && wy >= my - 1.0 && wy < my + mh
+    });
+
+    if !on_screen {
+        let _ = window.center();
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        // Single-instance MUST be registered first so a second launch
+        // focuses the running window instead of building a duplicate.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            let state = AppState::new(app.handle())?;
+            app.manage(state);
+
+            if let Some(window) = app.get_webview_window("main") {
+                commands::window::hook_window_events(&window);
+                ensure_window_on_screen(app.handle(), &window)?;
+
+                // Safety net: if the frontend never signals readiness
+                // (JS error, very slow machine), reveal the window anyway
+                // so the app is never invisible.
+                let win = window.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                    if !win.is_visible().unwrap_or(false) {
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                });
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::window::window_ready,
+            commands::window::get_window_state,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building AVEN");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            commands::on_exit(app_handle);
+        }
+    });
+}

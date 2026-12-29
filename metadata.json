@@ -1,0 +1,6 @@
+{
+  "name": "AVEN",
+  "description": "A local-first personal developer workspace desktop frontend for managing software projects, files, terminal sessions, tasks, notes, activity, and local Git.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
