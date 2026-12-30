@@ -1,5 +1,5 @@
 //! Pure helpers for the on-disk media vault: magic-byte sniffing,
-//! id validation, HTTP Range parsing for the `aven-media` protocol,
+//! id validation, HTTP Range parsing for the `veyn-media` protocol,
 //! and vault file naming. No I/O beyond reading the bytes handed in.
 
 use crate::error::AvenError;

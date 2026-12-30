@@ -1,13 +1,13 @@
 //! OS-specific directory helpers.
 //!
 //! Veyn keeps all app-managed data under a single per-OS root:
-//! - Linux:   `~/.local/aven`
-//! - macOS:   `~/Library/Application Support/AVEN`
-//! - Windows: `%LOCALAPPDATA%\AVEN`
+//! - Linux:   `~/.local/veyn`
+//! - macOS:   `~/Library/Application Support/Veyn`
+//! - Windows: `%LOCALAPPDATA%\Veyn`
 //!
 //! User projects always live wherever the user puts them; only Veyn's own
 //! data (SQLite db, media blobs, archives, backups) lives under this root.
-//! (Directory names keep the legacy `aven` spelling for compatibility.)
+//! A legacy `aven`-named root is migrated automatically on first run.
 
 use crate::error::{path_err, AvenError};
 use std::path::PathBuf;
@@ -30,52 +30,74 @@ pub fn detect_os() -> OsKind {
 }
 
 /// Per-OS Veyn data root. Does not create the directory.
-pub fn aven_root_dir() -> Result<PathBuf, AvenError> {
+pub fn veyn_root_dir() -> Result<PathBuf, AvenError> {
     let dir = match detect_os() {
         OsKind::Linux => dirs::home_dir()
-            .map(|h| h.join(".local").join("aven"))
+            .map(|h| h.join(".local").join("veyn"))
             .ok_or_else(|| AvenError::Path("home directory unavailable".into()))?,
         OsKind::Macos => dirs::home_dir()
             .map(|h| {
                 h.join("Library")
                     .join("Application Support")
-                    .join("AVEN")
+                    .join("Veyn")
             })
             .ok_or_else(|| AvenError::Path("home directory unavailable".into()))?,
         OsKind::Windows => dirs::data_local_dir()
-            .map(|d| d.join("AVEN"))
+            .map(|d| d.join("Veyn"))
             .ok_or_else(|| AvenError::Path("local app data unavailable".into()))?,
     };
+    migrate_legacy_root(&dir);
     Ok(dir)
+}
+
+/// One-time move of the pre-rebrand `aven` data root into `veyn`.
+/// Runs inside `veyn_root_dir` so logging init (the earliest caller)
+/// already sees the migrated tree. Never fails the caller — a failed
+/// rename just means a fresh `veyn` root.
+fn migrate_legacy_root(new_root: &PathBuf) {
+    let legacy = match detect_os() {
+        OsKind::Linux => dirs::home_dir().map(|h| h.join(".local").join("aven")),
+        OsKind::Macos => dirs::home_dir().map(|h| {
+            h.join("Library").join("Application Support").join("AVEN")
+        }),
+        OsKind::Windows => dirs::data_local_dir().map(|d| d.join("AVEN")),
+    };
+    let Some(legacy) = legacy else { return };
+    if legacy == *new_root || !legacy.is_dir() || new_root.exists() {
+        return;
+    }
+    if let Err(e) = std::fs::rename(&legacy, new_root) {
+        tracing::warn!(from = %legacy.display(), to = %new_root.display(), error = %e, "legacy data dir migration failed");
+    }
 }
 
 #[allow(dead_code)] // used by later phases
 fn subdir(name: &str) -> Result<PathBuf, AvenError> {
-    Ok(aven_root_dir()?.join(name))
+    Ok(veyn_root_dir()?.join(name))
 }
 
 #[allow(dead_code)] // used by later phases
-pub fn aven_db_path() -> Result<PathBuf, AvenError> {
-    Ok(aven_root_dir()?.join("aven.db"))
+pub fn veyn_db_path() -> Result<PathBuf, AvenError> {
+    Ok(veyn_root_dir()?.join("veyn.db"))
 }
 
 #[allow(dead_code)] // used by later phases
-pub fn aven_media_dir() -> Result<PathBuf, AvenError> {
+pub fn veyn_media_dir() -> Result<PathBuf, AvenError> {
     subdir("media")
 }
 
 #[allow(dead_code)] // used by later phases
-pub fn aven_archive_dir() -> Result<PathBuf, AvenError> {
+pub fn veyn_archive_dir() -> Result<PathBuf, AvenError> {
     subdir("archive")
 }
 
 #[allow(dead_code)] // used by later phases
-pub fn aven_backups_dir() -> Result<PathBuf, AvenError> {
+pub fn veyn_backups_dir() -> Result<PathBuf, AvenError> {
     subdir("backups")
 }
 
-/// `<aven_root>/logs` — rolling `aven.log.*` files live here.
-pub fn aven_logs_dir() -> Result<PathBuf, AvenError> {
+/// `<veyn_root>/logs` — rolling `veyn.log.*` files live here.
+pub fn veyn_logs_dir() -> Result<PathBuf, AvenError> {
     subdir("logs")
 }
 

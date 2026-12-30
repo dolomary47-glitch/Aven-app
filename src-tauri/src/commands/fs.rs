@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{Emitter, State};
+use tauri_plugin_dialog::DialogExt;
 
 pub(crate) async fn run_fs<F, R>(f: F) -> Result<R, AvenError>
 where
@@ -31,27 +32,39 @@ fn ignored_from(args: &[String]) -> std::collections::HashSet<String> {
     fsops::ignored_set(args)
 }
 
-// ── Native dialogs (tinyfiledialogs; runs on a worker thread) ─────────
+// ── Native dialogs (tauri-plugin-dialog; runs on a worker thread) ─────
+
+fn picked_path(fp: Option<tauri_plugin_dialog::FilePath>) -> Option<String> {
+    fp.and_then(|f| f.into_path().ok())
+        .map(|p| p.to_string_lossy().to_string())
+}
 
 #[tauri::command]
-pub async fn pick_folder_dialog() -> Result<Option<String>, AvenError> {
-    run_fs(|| {
-        Ok(tinyfiledialogs::select_folder_dialog(
-            "Select project folder",
-            "",
+pub async fn pick_folder_dialog(app: tauri::AppHandle) -> Result<Option<String>, AvenError> {
+    run_fs(move || {
+        Ok(picked_path(
+            app.dialog()
+                .file()
+                .set_title("Select project folder")
+                .blocking_pick_folder(),
         ))
     })
     .await
 }
 
 #[tauri::command]
-pub async fn pick_file_dialog() -> Result<Option<String>, AvenError> {
-    run_fs(|| {
-        Ok(tinyfiledialogs::open_file_dialog(
-            "Select file",
-            "",
-            None::<(&[&str], &str)>,
-        ))
+pub async fn pick_file_dialog(
+    app: tauri::AppHandle,
+    filter_name: Option<String>,
+    extensions: Option<Vec<String>>,
+) -> Result<Option<String>, AvenError> {
+    run_fs(move || {
+        let mut dialog = app.dialog().file().set_title("Select file");
+        if let (Some(name), Some(exts)) = (filter_name, extensions) {
+            let exts: Vec<&str> = exts.iter().map(String::as_str).collect();
+            dialog = dialog.add_filter(&name, &exts);
+        }
+        Ok(picked_path(dialog.blocking_pick_file()))
     })
     .await
 }
@@ -60,15 +73,14 @@ pub async fn pick_file_dialog() -> Result<Option<String>, AvenError> {
 /// exactly what `mediaops::sniff_media` accepts, so the dialog can't
 /// offer files the vault would reject.
 #[tauri::command]
-pub async fn pick_image_dialog() -> Result<Option<String>, AvenError> {
-    run_fs(|| {
-        Ok(tinyfiledialogs::open_file_dialog(
-            "Select image",
-            "",
-            Some((
-                &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"],
-                "Image files",
-            )),
+pub async fn pick_image_dialog(app: tauri::AppHandle) -> Result<Option<String>, AvenError> {
+    run_fs(move || {
+        Ok(picked_path(
+            app.dialog()
+                .file()
+                .set_title("Select image")
+                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"])
+                .blocking_pick_file(),
         ))
     })
     .await
@@ -118,6 +130,29 @@ pub async fn read_file_text(file_ref: FileRef) -> Result<Value, AvenError> {
     run_fs(move || {
         let root = PathBuf::from(&file_ref.project_root);
         let target = fsops::resolve_in_root(&root, &file_ref.relative_path)?;
+        let result = fsops::read_text_file(
+            &target,
+            file_ref.max_bytes.unwrap_or(fsops::MAX_READ_BYTES),
+        )?;
+        Ok(json!({ "content": result.content, "size": result.size }))
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AbsFileRef {
+    pub path: String,
+    pub max_bytes: Option<u64>,
+}
+
+/// Read a text file at an absolute path (native-picked files outside any
+/// project root, e.g. draft `.md` imports). Same size/binary guards as
+/// `read_file_text`.
+#[tauri::command]
+pub async fn read_text_file_absolute(file_ref: AbsFileRef) -> Result<Value, AvenError> {
+    run_fs(move || {
+        let target = fsops::canonical_existing(Path::new(&file_ref.path))?;
         let result = fsops::read_text_file(
             &target,
             file_ref.max_bytes.unwrap_or(fsops::MAX_READ_BYTES),
@@ -211,7 +246,7 @@ pub struct ScaffoldRequest {
 }
 
 /// Materialize a whole project on disk in one command — template files,
-/// `.aven/` metadata, docs — off the UI thread.
+/// `.veyn/` metadata, docs — off the UI thread.
 #[tauri::command]
 pub async fn scaffold_project(scaffold_request: ScaffoldRequest) -> Result<Value, AvenError> {
     run_fs(move || {
@@ -274,7 +309,7 @@ pub async fn delete_absolute_path(
     state: State<'_, AppState>,
     abs_path: AbsPath,
 ) -> Result<(), AvenError> {
-    let aven_root = state.dirs.root.clone();
+    let data_root = state.dirs.root.clone();
     run_fs(move || {
         let target = fsops::canonical_existing(Path::new(&abs_path.path))?;
         if target.parent().is_none() {
@@ -291,7 +326,7 @@ pub async fn delete_absolute_path(
                 }
             }
         }
-        if let Ok(root) = fsops::canonical_existing(&aven_root) {
+        if let Ok(root) = fsops::canonical_existing(&data_root) {
             if target == root || target.starts_with(&root) {
                 return Err(AvenError::InvalidInput(
                     "refusing to delete inside the Veyn data directory".into(),
@@ -344,7 +379,7 @@ fn collect_changed_paths(
         // Skip our own atomic-write temp files.
         if parts
             .last()
-            .map(|n| n.contains(".aven-tmp-"))
+            .map(|n| n.contains(".veyn-tmp-"))
             .unwrap_or(false)
         {
             continue;
@@ -388,7 +423,7 @@ pub async fn watch_project(
                 return;
             }
             let _ = app.emit(
-                "aven://fs-changed",
+                "veyn://fs-changed",
                 json!({ "root": emit_root, "paths": paths }),
             );
         };

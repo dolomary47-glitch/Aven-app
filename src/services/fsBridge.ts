@@ -50,8 +50,23 @@ export async function pickFolderDialog(): Promise<string | null> {
   return invokeAven<string | null>('pick_folder_dialog');
 }
 
-export async function pickFileDialog(): Promise<string | null> {
-  return invokeAven<string | null>('pick_file_dialog');
+export async function pickFileDialog(
+  filterName?: string,
+  extensions?: string[]
+): Promise<string | null> {
+  return invokeAven<string | null>('pick_file_dialog', {
+    filterName: filterName ?? null,
+    extensions: extensions ?? null,
+  });
+}
+
+/** Read a text file at an absolute path (e.g. a file chosen via the
+ *  native picker outside any project root). */
+export async function readTextFileAbsolute(path: string): Promise<string> {
+  const res = await invokeAven<{ content: string; size: number }>('read_text_file_absolute', {
+    fileRef: { path, maxBytes: null },
+  });
+  return res.content;
 }
 
 /** Native image-only picker (extensions match the media vault's sniffed formats). */

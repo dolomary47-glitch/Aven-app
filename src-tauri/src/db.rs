@@ -410,7 +410,12 @@ pub fn save_state(conn: &mut Connection, state: &Value) -> Result<(), AvenError>
 
 // ── Project / task / note writes ───────────────────────────────────────
 
-fn project_columns(p: &Value) -> (String, String, String, String, String, String, String, String, i64, Option<String>, Option<String>, Option<String>, Option<String>) {
+type ProjectColumns = (
+    String, String, String, String, String, String, String, String, i64,
+    Option<String>, Option<String>, Option<String>, Option<String>,
+);
+
+fn project_columns(p: &Value) -> ProjectColumns {
     (
         jstr(p, "id"),
         jstr(p, "name"),
@@ -835,7 +840,7 @@ mod tests {
 
     fn test_db() -> (tempfile::TempDir, Db) {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("aven.db");
+        let path = dir.path().join("veyn.db");
         let db = open(&path).expect("open db");
         (dir, db)
     }
@@ -866,7 +871,7 @@ mod tests {
     fn migrations_are_idempotent() {
         let (dir, _db) = test_db();
         // Re-open the same file: migrations must not re-run or fail.
-        let path = dir.path().join("aven.db");
+        let path = dir.path().join("veyn.db");
         let db = open(&path).expect("reopen");
         let g = db.lock().unwrap();
         let n: i64 = g

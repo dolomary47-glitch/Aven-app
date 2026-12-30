@@ -237,7 +237,7 @@ export default function App() {
 
   useEffect(() => {
     if (!showLaunch) {
-      const bootShell = document.getElementById('aven-boot-shell');
+      const bootShell = document.getElementById('veyn-boot-shell');
       if (bootShell) {
         bootShell.style.opacity = '0';
         window.setTimeout(() => bootShell.remove(), 220);
@@ -406,7 +406,7 @@ export default function App() {
       const framed = !(s.maximized || s.fullscreen);
       // Set the attribute synchronously so a restored-maximized window
       // never flashes rounded corners before React re-renders.
-      document.documentElement.setAttribute('data-aven-window', framed ? 'framed' : 'flush');
+      document.documentElement.setAttribute('data-veyn-window', framed ? 'framed' : 'flush');
       setWindowFramed(framed);
       setWindowMaximized(s.maximized && !s.fullscreen);
     };
@@ -417,7 +417,7 @@ export default function App() {
         // keep default framed state
       }
     })();
-    void listen<WindowChromeState>('aven-window-state', (e) => apply(e.payload))
+    void listen<WindowChromeState>('veyn-window-state', (e) => apply(e.payload))
       .then((u) => {
         unlisten = u;
       })
@@ -435,7 +435,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute(
-      'data-aven-window',
+      'data-veyn-window',
       windowFramed ? 'framed' : 'flush'
     );
   }, [windowFramed]);
@@ -649,6 +649,30 @@ export default function App() {
     [notify]
   );
 
+  // Materialize the "Initialize a local Git repository" option: run real
+  // `git init` + stage + initial commit on disk, then store the true
+  // GitState (never the scaffold's placeholder commit metadata).
+  const materializeInitialGit = useCallback(
+    async (project: Project): Promise<Project> => {
+      if (!isTauriRuntime() || !project.git?.initialized) return project;
+      try {
+        await gitInit(project.path);
+        await gitStageAll(project.path);
+        try {
+          await gitCommit(project.path, 'chore: initial project scaffold');
+        } catch {
+          // No git identity configured etc. — repo stays initialized
+          // with staged files; the real status below reflects that.
+        }
+        const state = await gitStatus(project.path);
+        return { ...project, git: state };
+      } catch {
+        return project;
+      }
+    },
+    []
+  );
+
   const handleProjectGenerated = useCallback(
     (draftId: string, project: Project) => {
       const now = new Date().toISOString();
@@ -677,8 +701,17 @@ export default function App() {
         target: project.path,
       });
       notify('Project generated', `${project.name} registered with .veyn/ metadata`, 'success');
+      // Draft-generated projects request an initialized repo — materialize
+      // it on disk, then swap the placeholder git state for the real one.
+      if (isTauriRuntime() && project.git?.initialized) {
+        void materializeInitialGit(project).then((withGit) => {
+          if (withGit.git !== project.git) {
+            updateProject(project.id, (prev) => ({ ...prev, git: withGit.git }));
+          }
+        });
+      }
     },
-    [logActivity, notify]
+    [logActivity, notify, materializeInitialGit, updateProject]
   );
 
   const handleGenerationFailed = useCallback((draftId: string, error: string) => {
@@ -721,7 +754,10 @@ export default function App() {
           try {
             await scaffoldProject(project.path, flattenFileMap(project.files));
             const scanned = await scanProjectTree(project.path, store.settings.ignoredDirs);
-            const diskProject: Project = { ...project, files: scanned };
+            const diskProject: Project = await materializeInitialGit({
+              ...project,
+              files: scanned,
+            });
             setStore((prev) => ({ ...prev, projects: [diskProject, ...prev.projects] }));
             logActivity({
               projectId: diskProject.id,
@@ -754,7 +790,7 @@ export default function App() {
       setActiveProjectId(project.id);
       setWorkspaceTab('overview');
     },
-    [isDesktopRuntime, store.settings.ignoredDirs, logActivity, notify]
+    [isDesktopRuntime, store.settings.ignoredDirs, logActivity, notify, materializeInitialGit]
   );
 
   const handleImportProject = useCallback(
@@ -1292,7 +1328,7 @@ export default function App() {
     [isDesktopRuntime, applyGitState]
   );
 
-  // React to `aven://fs-changed`: rescan the tree, then reload content
+  // React to `veyn://fs-changed`: rescan the tree, then reload content
   // for changed files that were already open (loaded). Dirty editor
   // buffers are untouched — the existing dirty flag surfaces conflicts.
   const handleFsChanged = useCallback(
@@ -1328,7 +1364,7 @@ export default function App() {
   useEffect(() => {
     if (!isDesktopRuntime) return;
     let unlisten: (() => void) | undefined;
-    void listen<FsChangedPayload>('aven://fs-changed', (e) => {
+    void listen<FsChangedPayload>('veyn://fs-changed', (e) => {
       const proj = projectsRef.current.find((p) => p.path === e.payload.root);
       if (proj) void handleFsChanged(proj, e.payload.paths);
     })
@@ -1599,7 +1635,7 @@ export default function App() {
   const bgBlurPx = store.settings.backgroundBlur ?? 24;
 
   return (
-    <div className="aven-window-frame h-full w-full">
+    <div className="veyn-window-frame h-full w-full">
       {backgroundImageUrl && (
         <div
           aria-hidden="true"
@@ -1660,6 +1696,7 @@ export default function App() {
               defaultEditorId={store.settings.defaultEditorId}
               preferredShell={store.settings.preferredShell}
               ignoredDirs={store.settings.ignoredDirs}
+              restoreTerminalSessions={store.settings.restoreTerminalSessions}
               confirmBeforeFileDelete={store.settings.confirmBeforeFileDelete}
               onChangeTab={setWorkspaceTab}
               onOpenProject={(id) => handleOpenProject(id, 'overview')}

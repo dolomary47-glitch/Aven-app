@@ -463,7 +463,7 @@ pub async fn git_status(
     _state: State<'_, AppState>,
     project_path: String,
 ) -> Result<Value, AvenError> {
-    with_repo(project_path, |dir| build_state(dir)).await
+    with_repo(project_path, build_state).await
 }
 
 #[tauri::command]
@@ -512,7 +512,7 @@ async fn stage_paths(project_path: String, paths: Vec<String>, unstage: bool) ->
             normalized.push(fsops::normalize_relative(p)?);
         }
         if normalized.is_empty() {
-            return Ok(build_state(&dir)?);
+            return build_state(&dir);
         }
         let mut args: Vec<&str> = vec![if unstage { "restore" } else { "add" }, "--"];
         if unstage {
@@ -732,7 +732,7 @@ mod tests {
         let root = dir.path();
         assert!(run_git(root, &["init", "-b", "main"], GIT_TIMEOUT).is_ok());
         // Local identity so commits work without global gitconfig.
-        let _ = run_git(root, &["config", "user.email", "test@aven.dev"], GIT_TIMEOUT);
+        let _ = run_git(root, &["config", "user.email", "test@veyn.dev"], GIT_TIMEOUT);
         let _ = run_git(root, &["config", "user.name", "Aven Test"], GIT_TIMEOUT);
         fs::write(root.join("hello.txt"), "hello\n").unwrap();
         assert!(run_git(root, &["add", "-A"], GIT_TIMEOUT).is_ok());

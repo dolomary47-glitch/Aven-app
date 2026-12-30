@@ -5,7 +5,7 @@ use crate::error::AvenError;
 use serde::Serialize;
 use tauri::{Emitter, WebviewWindow};
 
-/// Payload emitted on `aven-window-state` and returned by
+/// Payload emitted on `veyn-window-state` and returned by
 /// `get_window_state`. The frontend derives `framed` vs `flush` chrome
 /// (rounded corners + hairline) from `maximized`/`fullscreen`.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -19,7 +19,7 @@ pub struct WindowChromeState {
     pub scale_factor: f64,
 }
 
-pub const WINDOW_STATE_EVENT: &str = "aven-window-state";
+pub const WINDOW_STATE_EVENT: &str = "veyn-window-state";
 
 impl WindowChromeState {
     fn read(window: &WebviewWindow) -> Self {

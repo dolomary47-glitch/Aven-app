@@ -11,9 +11,20 @@ interface MarkdownViewProps {
   onToggleChecklist?: (lineIndex: number) => void;
 }
 
+// Vault media refs: `veyn-media://` (current) and `aven-media://`
+// (pre-rebrand note content) both resolve through the media vault.
+const MEDIA_SCHEMES = ['veyn-media://', 'aven-media://'];
+
+function mediaId(src: string): string | null {
+  for (const scheme of MEDIA_SCHEMES) {
+    if (src.startsWith(scheme)) return src.slice(scheme.length);
+  }
+  return null;
+}
+
 function isSafeUrl(url: string): boolean {
   const trimmed = url.trim();
-  if (trimmed.startsWith('aven-media://')) return true;
+  if (mediaId(trimmed) !== null) return true;
   if (trimmed.startsWith('/') || trimmed.startsWith('./') || trimmed.startsWith('#')) return true;
   try {
     const parsed = new URL(trimmed);
@@ -24,20 +35,21 @@ function isSafeUrl(url: string): boolean {
 }
 
 function useResolvedMediaUrl(src: string): { url: string | null; loading: boolean } {
+  const isMedia = mediaId(src) !== null;
   const [url, setUrl] = useState<string | null>(() =>
-    src.startsWith('aven-media://') ? null : isSafeUrl(src) ? src : null
+    isMedia ? null : isSafeUrl(src) ? src : null
   );
-  const [loading, setLoading] = useState<boolean>(src.startsWith('aven-media://'));
+  const [loading, setLoading] = useState<boolean>(isMedia);
 
   useEffect(() => {
     let active = true;
-    if (!src.startsWith('aven-media://')) {
+    const id = mediaId(src);
+    if (id === null) {
       setUrl(isSafeUrl(src) ? src : null);
       setLoading(false);
       return;
     }
 
-    const id = src.replace('aven-media://', '');
     setLoading(true);
     getNoteMediaUrl(id).then((resolved) => {
       if (active) {

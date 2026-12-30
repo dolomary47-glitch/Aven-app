@@ -58,11 +58,11 @@ fn ensure_window_on_screen(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // File logging must be live before anything else can fail — a
-    // startup crash should still land in aven.log. Falls back to
+    // startup crash should still land in veyn.log. Falls back to
     // no-file logging if the data dir is unavailable this early.
-    match platform::aven_logs_dir() {
+    match platform::veyn_logs_dir() {
         Ok(dir) => logging::init(&dir),
-        Err(e) => eprintln!("aven: cannot resolve log dir: {e}"),
+        Err(e) => eprintln!("veyn: cannot resolve log dir: {e}"),
     }
 
     let app = tauri::Builder::default()
@@ -80,8 +80,11 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
-        // Media vault streaming: aven-media://localhost/<id> →
+        .plugin(tauri_plugin_dialog::init())
+        // Media vault streaming: veyn-media://localhost/<id> →
         // <data_dir>/media/<id>.<ext> with HTTP Range support.
+        // `aven-media` stays registered so pre-rebrand note content keeps playing.
+        .register_uri_scheme_protocol("veyn-media", commands::media::media_protocol)
         .register_uri_scheme_protocol("aven-media", commands::media::media_protocol)
         .setup(|app| {
             let state = AppState::new(app.handle())?;
@@ -129,6 +132,7 @@ pub fn run() {
             commands::fs::pick_folder_dialog,
             commands::fs::pick_file_dialog,
             commands::fs::pick_image_dialog,
+            commands::fs::read_text_file_absolute,
             commands::fs::list_project_tree,
             commands::fs::read_file_text,
             commands::fs::write_file_atomic,

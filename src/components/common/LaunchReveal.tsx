@@ -145,7 +145,7 @@ export function LaunchReveal({ onRevealStart, onComplete }: LaunchRevealProps) {
 
   useEffect(() => {
     // Seamless handoff from pre-hydration index.html boot shell
-    const bootShell = document.getElementById('aven-boot-shell');
+    const bootShell = document.getElementById('veyn-boot-shell');
     if (bootShell) {
       bootShell.style.opacity = '0';
       window.setTimeout(() => bootShell.remove(), 220);
@@ -232,7 +232,7 @@ export function LaunchReveal({ onRevealStart, onComplete }: LaunchRevealProps) {
   const signatureT = easeInOutCubic(segment(elapsed, 3100, 3850));
   const exitT = skipping ? 1 : easeInOutCubic(segment(elapsed, SIGNATURE_END, TOTAL_END));
 
-  // Center of mass offset: mark starts centered, then counter-glides left as AVEN opens beside it
+  // Center of mass offset: mark starts centered, then counter-glides left as VEYN opens beside it
   const lockupShiftX = -108 * signatureT;
   const taglineT = easeOutCubic(segment(elapsed, 3420, 4080));
 
@@ -386,7 +386,7 @@ export function LaunchReveal({ onRevealStart, onComplete }: LaunchRevealProps) {
             />
           )}
 
-          {/* Crisp Dark Architectural AVEN BrandMark */}
+          {/* Crisp Dark Architectural VEYN BrandMark */}
           <svg
             width={88}
             height={88}

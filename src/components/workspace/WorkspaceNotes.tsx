@@ -367,8 +367,8 @@ export function WorkspaceNotes({
       const meta = await saveNoteMedia(file, kind);
       const token =
         kind === 'image'
-          ? `![${meta.name}](aven-media://${meta.id})`
-          : `@video[${meta.name}](aven-media://${meta.id})`;
+          ? `![${meta.name}](veyn-media://${meta.id})`
+          : `@video[${meta.name}](veyn-media://${meta.id})`;
       insertBlock(token);
       setMediaNotice({
         tone: 'success',

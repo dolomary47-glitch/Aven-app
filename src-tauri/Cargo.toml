@@ -1,12 +1,12 @@
 [package]
-name = "aven"
+name = "veyn"
 version = "1.0.0"
 description = "AVEN — Personal Developer Workspace"
 edition = "2021"
 rust-version = "1.85"
 
 [lib]
-name = "aven_lib"
+name = "veyn_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -24,10 +24,10 @@ dirs = "6"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
 notify = "8"
 notify-debouncer-mini = "0.7"
-# tauri-plugin-dialog was rejected: its rfd dep pins gtk-sys 0.18 which
-# conflicts with tauri 2.13's gtk-sys 0.19. tinyfiledialogs has no
-# native-link conflicts and covers pick-folder/pick-file on all OSes.
-tinyfiledialogs = "=3.9.1"
+# Native dialogs via the official plugin. `xdg-portal` (no default gtk3
+# feature) keeps rfd on ashpd/xdg-desktop-portal — the gtk3 backend would
+# pull gtk-sys 0.18 and collide with tauri 2.13's gtk-sys 0.19 at link time.
+tauri-plugin-dialog = { version = "=2.7.3", default-features = false, features = ["xdg-portal"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 trash = "=5.2.9"
 portable-pty = "=0.9.0"
@@ -44,6 +44,7 @@ tauri-plugin-opener = "=2.5.5"
 tracing = "=0.1.45"
 tracing-subscriber = { version = "=0.3.24", features = ["env-filter"] }
 tracing-appender = "=0.2.6"
+tar = "=0.4.47"
 
 [dev-dependencies]
 tempfile = "3"

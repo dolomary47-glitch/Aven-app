@@ -42,6 +42,7 @@ interface ProjectWorkspaceProps {
   defaultEditorId: string;
   preferredShell: ShellType;
   ignoredDirs: string[];
+  restoreTerminalSessions: boolean;
   confirmBeforeFileDelete: boolean;
   onChangeTab: (tab: WorkspaceSection) => void;
   onOpenProject: (projectId: string) => void;
@@ -315,6 +316,7 @@ export function ProjectWorkspace(props: ProjectWorkspaceProps) {
               project={project}
               preferredShell={props.preferredShell}
               ignoredDirs={props.ignoredDirs}
+              restoreSessions={props.restoreTerminalSessions}
               onCreateEntry={props.onCreateEntry}
               onDeleteEntry={props.onDeleteEntry}
               onGitInit={props.onGitInit}

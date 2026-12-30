@@ -527,7 +527,7 @@ fn spawn_detached(exe: &Path, args: &[String]) -> Result<(), AvenError> {
 #[cfg(target_os = "macos")]
 fn write_temp_command(script: &str) -> Result<PathBuf, AvenError> {
     use std::io::Write;
-    let dir = std::env::temp_dir().join(format!("aven-term-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("veyn-term-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("edit.command");
     let mut f = std::fs::File::create(&path)?;

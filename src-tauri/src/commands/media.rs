@@ -1,6 +1,6 @@
 //! Media vault commands — note images/videos and custom backgrounds live
 //! as real files under `<data_dir>/media/<id>.<ext>` with metadata in
-//! the `media` SQLite table. The `aven-media://` protocol (registered in
+//! the `media` SQLite table. The `veyn-media://` protocol (registered in
 //! lib.rs) streams them with HTTP Range support for smooth video.
 
 use crate::db::{self, Db, MediaRow};
@@ -243,9 +243,9 @@ pub async fn get_media_url(
             return Err(AvenError::NotFound(format!("no media '{id}'")));
         }
         #[cfg(windows)]
-        let url = format!("http://aven-media.localhost/{id}");
+        let url = format!("http://veyn-media.localhost/{id}");
         #[cfg(not(windows))]
-        let url = format!("aven-media://localhost/{id}");
+        let url = format!("veyn-media://localhost/{id}");
         Ok(url)
     })
     .await
@@ -276,7 +276,7 @@ pub async fn clear_all_media(state: State<'_, AppState>) -> Result<(), AvenError
     .map_err(|e| AvenError::Internal(format!("clear_all_media join failed: {e}")))?
 }
 
-// ── aven-media:// protocol handler ─────────────────────────────────────
+// ── veyn-media:// protocol handler ─────────────────────────────────────
 // Registered in lib.rs. Streams vault files with HTTP Range support so
 // Video.js can seek smoothly. Strictly scoped: the id must exist in the
 // media table and map to a vault-controlled filename — no traversal.
@@ -400,6 +400,7 @@ pub fn vault_bytes(media_dir: &Path, db: &Db, id: &str) -> Result<(MediaRow, Vec
 }
 
 /// Write vault bytes during archive import (id preserved from export).
+#[allow(clippy::too_many_arguments)]
 pub fn vault_store(
     media_dir: &Path,
     db: &Db,

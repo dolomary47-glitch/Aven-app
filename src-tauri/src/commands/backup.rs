@@ -31,13 +31,14 @@ use sha2::Sha256;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tauri::{Emitter, State};
+use tauri_plugin_dialog::DialogExt;
 use zeroize::Zeroizing;
 
 const MAGIC: [u8; 6] = [0x56, 0x45, 0x59, 0x4e, 0x01, 0x01]; // "VEYN\x01\x01"
 const HEADER_LEN: usize = 6 + 1 + 16 + 12; // 35
 const PBKDF2_ITERATIONS: u32 = 150_000;
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
-const PROGRESS_EVENT: &str = "aven://backup-progress";
+const PROGRESS_EVENT: &str = "veyn://backup-progress";
 
 // ── crypto envelope ────────────────────────────────────────────────────
 
@@ -181,22 +182,25 @@ fn subtree_size(node: &Value) -> u64 {
     total
 }
 
-/// Collect `aven-media://<id>` references + `backgroundImageId` from the
-/// state JSON.
+/// Collect `veyn-media://<id>` / legacy `aven-media://<id>` references +
+/// `backgroundImageId` from the state JSON.
 fn collect_media_ids(state: &Value) -> Vec<String> {
+    const SCHEMES: [&str; 2] = ["veyn-media://", "aven-media://"];
     let text = state.to_string();
     let mut ids = Vec::new();
-    let mut rest = text.as_str();
-    while let Some(pos) = rest.find("aven-media://") {
-        rest = &rest[pos + "aven-media://".len()..];
-        let end = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-            .unwrap_or(rest.len());
-        let id = &rest[..end];
-        if !id.is_empty() && mediaops::valid_media_id(id) && !ids.iter().any(|i| i == id) {
-            ids.push(id.to_string());
+    for scheme in SCHEMES {
+        let mut rest = text.as_str();
+        while let Some(pos) = rest.find(scheme) {
+            rest = &rest[pos + scheme.len()..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                .unwrap_or(rest.len());
+            let id = &rest[..end];
+            if !id.is_empty() && mediaops::valid_media_id(id) && !ids.iter().any(|i| i == id) {
+                ids.push(id.to_string());
+            }
+            rest = &rest[end..];
         }
-        rest = &rest[end..];
     }
     if let Some(bg) = state
         .get("settings")
@@ -217,9 +221,245 @@ struct PayloadStats {
     media_count: usize,
 }
 
+// ── project file packing (.veyn portability) ───────────────────────────
+//
+// Each project's on-disk tree is tar+gzipped (minus the same prune set
+// used for the metadata tree; `.git` is never pruned) and embedded as
+// base64 under `projectFiles[]`. Import extracts each archive back to
+// disk — original path when its parent exists, else
+// `<defaultProjectDir>/<slug>`, else `~/Projects/<slug>`.
+
+const MAX_EXTRACT_BYTES: u64 = 2 * 1024 * 1024 * 1024; // per project
+
+struct PackStats {
+    files: u64,
+    bytes: u64,
+    skipped: u64,
+}
+
+fn append_tree(
+    builder: &mut tar::Builder<flate2::write::GzEncoder<Vec<u8>>>,
+    abs_dir: &Path,
+    rel: &Path,
+    prune: &std::collections::HashSet<String>,
+    stats: &mut PackStats,
+) {
+    let Ok(read) = std::fs::read_dir(abs_dir) else {
+        stats.skipped += 1;
+        return;
+    };
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let ft = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => {
+                stats.skipped += 1;
+                continue;
+            }
+        };
+        // Prune by directory name at any depth; symlinks are never
+        // followed (file_type doesn't traverse them).
+        if ft.is_dir() && prune.contains(&name.to_lowercase()) {
+            stats.skipped += 1;
+            continue;
+        }
+        let child_abs = entry.path();
+        let child_rel = if rel.as_os_str().is_empty() {
+            PathBuf::from(&name)
+        } else {
+            rel.join(&name)
+        };
+        match builder.append_path_with_name(&child_abs, &child_rel) {
+            Ok(()) => {
+                if ft.is_file() {
+                    stats.files += 1;
+                    stats.bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
+                } else if ft.is_dir() {
+                    append_tree(builder, &child_abs, &child_rel, prune, stats);
+                }
+            }
+            Err(_) => stats.skipped += 1,
+        }
+    }
+}
+
+/// Tar+gzip every existing project directory into `projectFiles[]`
+/// payload entries. Missing/unreadable roots are marked `unavailable`
+/// rather than failing the whole export.
+fn pack_project_files(
+    state: &Value,
+    prune: &std::collections::HashSet<String>,
+    app: Option<&tauri::AppHandle>,
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    let Some(projects) = state.get("projects").and_then(Value::as_array) else {
+        return out;
+    };
+    for p in projects {
+        let id = p.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let slug = p
+            .get("slug")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let name = p
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let path = p.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        let root = PathBuf::from(&path);
+        if path.is_empty() || !root.is_dir() {
+            out.push(json!({
+                "projectId": id, "slug": slug, "name": name,
+                "unavailable": true, "path": path,
+            }));
+            continue;
+        }
+        if let Some(app) = app {
+            emit_progress(app, "packing-files", Some(name.clone()));
+        }
+        let mut stats = PackStats { files: 0, bytes: 0, skipped: 0 };
+        let packed = (|| -> Result<Vec<u8>, AvenError> {
+            let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
+                Vec::new(),
+                flate2::Compression::default(),
+            ));
+            append_tree(&mut builder, &root, Path::new(""), prune, &mut stats);
+            let enc = builder.into_inner().map_err(|e| {
+                AvenError::Internal(format!("tar finalize failed: {e}"))
+            })?;
+            Ok(enc.finish()?)
+        })();
+        match packed {
+            Ok(bytes) => out.push(json!({
+                "projectId": id,
+                "slug": slug,
+                "name": name,
+                "path": path,
+                "tarGz": base64::engine::general_purpose::STANDARD.encode(&bytes),
+                "fileCount": stats.files,
+                "bytes": stats.bytes,
+                "skippedEntries": stats.skipped,
+            })),
+            Err(e) => out.push(json!({
+                "projectId": id, "slug": slug, "name": name,
+                "unavailable": true, "path": path,
+                "error": e.to_string(),
+            })),
+        }
+    }
+    out
+}
+
+/// Pick a restore directory for an imported project: prefer the
+/// original path when its parent exists on this machine; otherwise
+/// `<defaultProjectDir>/<slug>` when that base is usable; finally
+/// `~/Projects/<slug>`. Never overwrites — occupied slots get `-N`.
+fn resolve_restore_dir(
+    project: &Value,
+    settings: &Value,
+    slug: &str,
+) -> Result<PathBuf, AvenError> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Some(orig_str) = project.get("path").and_then(Value::as_str) {
+        let orig = PathBuf::from(orig_str);
+        if orig.parent().map(|p| p.is_dir()).unwrap_or(false) {
+            candidates.push(orig);
+        }
+    }
+
+    if let Some(dpd) = settings.get("defaultProjectDir").and_then(Value::as_str) {
+        let base = PathBuf::from(dpd);
+        // Only trust absolute paths whose parent already exists — a
+        // foreign-OS path (`C:\…` on Linux) or missing `/home/<other>`
+        // must not cause us to create arbitrary directories.
+        if base.is_absolute() && base.parent().map(|p| p.is_dir()).unwrap_or(false) {
+            candidates.push(base.join(slug));
+        }
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join("Projects").join(slug));
+    }
+
+    for cand in candidates {
+        for i in 0..20u32 {
+            let dest = if i == 0 {
+                cand.clone()
+            } else {
+                let mut name = cand.file_name().unwrap_or_default().to_os_string();
+                name.push(format!("-{i}"));
+                cand.with_file_name(name)
+            };
+            if dest.exists() {
+                continue;
+            }
+            if let Some(parent) = dest.parent() {
+                if std::fs::create_dir_all(parent).is_ok() {
+                    return Ok(dest);
+                }
+            }
+        }
+    }
+    Err(AvenError::InvalidInput(
+        "no writable restore location for project files".into(),
+    ))
+}
+
+/// Extract one base64 tar.gz payload into `dest`, rejecting traversal
+/// entries and capping total uncompressed bytes.
+fn extract_project_tar(b64: &str, dest: &Path) -> Result<u64, AvenError> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|_| AvenError::InvalidArchive("project archive is not valid base64".into()))?;
+    let gz = flate2::read::GzDecoder::new(bytes.as_slice());
+    let mut archive = tar::Archive::new(gz);
+    std::fs::create_dir_all(dest)?;
+    let mut total = 0u64;
+    let entries = archive
+        .entries()
+        .map_err(|e| AvenError::InvalidArchive(format!("project archive unreadable: {e}")))?;
+    for entry in entries {
+        let mut entry = entry
+            .map_err(|e| AvenError::InvalidArchive(format!("project archive entry error: {e}")))?;
+        let rel = entry
+            .path()
+            .map_err(|e| AvenError::InvalidArchive(format!("bad entry path: {e}")))?
+            .into_owned();
+        // Never let a crafted archive escape the destination.
+        if rel.is_absolute()
+            || rel
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            continue;
+        }
+        let out = dest.join(&rel);
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        entry
+            .unpack(&out)
+            .map_err(|e| AvenError::Internal(format!("failed to restore {}: {e}", rel.display())))?;
+        total += entry.size();
+        if total > MAX_EXTRACT_BYTES {
+            return Err(AvenError::InvalidArchive(
+                "project archive exceeds size limit".into(),
+            ));
+        }
+    }
+    Ok(total)
+}
+
 /// Load workspace state, prune trees, bundle referenced media → the
 /// `AvenArchivePayload` JSON (format-compatible with avenArchive.ts).
-fn build_payload(db: &Db, media_dir: &Path) -> Result<(Value, PayloadStats), AvenError> {
+fn build_payload(
+    db: &Db,
+    media_dir: &Path,
+    app: Option<&tauri::AppHandle>,
+) -> Result<(Value, PayloadStats), AvenError> {
     let mut state = {
         let conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
         db::load_state(&conn)?
@@ -280,9 +520,14 @@ fn build_payload(db: &Db, media_dir: &Path) -> Result<(Value, PayloadStats), Ave
 
     // Format-parity field: background image embedded as base64 (the JS
     // importer reads this; our importer reads `media` instead).
+    // Real project sources — tar.gz per project so the archive is
+    // genuinely portable across machines.
+    let project_files = pack_project_files(&state, &prune, app);
+
     let mut payload_map = Map::new();
     payload_map.insert("format".into(), json!("veyn-workspace-archive"));
     payload_map.insert("version".into(), json!(1));
+    payload_map.insert("projectFiles".into(), json!(project_files));
     payload_map.insert(
         "exportedAt".into(),
         json!(chrono::Utc::now().to_rfc3339()),
@@ -350,19 +595,27 @@ pub async fn export_workspace_archive(
     tauri::async_runtime::spawn_blocking(move || {
         // Pick the destination first so a cancelled dialog doesn't burn
         // PBKDF2 + gzip time.
-        let dest = tinyfiledialogs::save_file_dialog(
-            "Export Veyn workspace",
-            "Workspace.veyn",
-        );
-        let Some(mut dest) = dest else {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Export Veyn workspace")
+            .set_file_name("Workspace.veyn")
+            .add_filter("Veyn workspace archive", &["veyn"])
+            .blocking_save_file();
+        let Some(picked) = picked else {
             return Ok(json!({ "cancelled": true }));
         };
+        let mut dest = picked
+            .into_path()
+            .map_err(|_| AvenError::InvalidInput("invalid save location".into()))?
+            .to_string_lossy()
+            .to_string();
         if !dest.to_lowercase().ends_with(".veyn") {
             dest.push_str(".veyn");
         }
 
         emit_progress(&app, "packing", None);
-        let (payload, stats) = build_payload(&db, &media_dir)?;
+        let (payload, stats) = build_payload(&db, &media_dir, Some(&app))?;
         let json_bytes = serde_json::to_vec(&payload)
             .map_err(|e| AvenError::Internal(format!("payload serialize failed: {e}")))?;
 
@@ -440,7 +693,67 @@ pub async fn import_workspace_archive(
             return Err(AvenError::InvalidArchive("unexpected archive format".into()));
         }
 
-        // Restore media files first (orphaned files are harmless if the
+        // Restore project source trees to disk first — paths are patched
+        // in `state` below so SQLite records point at the real locations.
+        emit_progress(&app, "restoring-files", None);
+        let mut state_json = payload.get("state").cloned().unwrap_or(json!({}));
+        let mut files_restored = 0usize;
+        let mut files_unavailable = 0usize;
+        let mut files_failed: Vec<String> = Vec::new();
+        if let Some(entries) = payload.get("projectFiles").and_then(Value::as_array) {
+            let settings = state_json.get("settings").cloned().unwrap_or(json!({}));
+            for e in entries {
+                let pid = e.get("projectId").and_then(Value::as_str).unwrap_or("");
+                let slug = e.get("slug").and_then(Value::as_str).unwrap_or("");
+                let label = e
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(pid)
+                    .to_string();
+                if e.get("unavailable").and_then(Value::as_bool).unwrap_or(false) {
+                    files_unavailable += 1;
+                    continue;
+                }
+                let Some(b64) = e.get("tarGz").and_then(Value::as_str) else {
+                    files_failed.push(format!("{label}: missing payload"));
+                    continue;
+                };
+                // Locate the project record inside the imported state.
+                let project_idx = state_json
+                    .get("projects")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| {
+                        arr.iter().position(|p| {
+                            p.get("id").and_then(Value::as_str) == Some(pid)
+                                || (!slug.is_empty()
+                                    && p.get("slug").and_then(Value::as_str) == Some(slug))
+                        })
+                    });
+                let Some(idx) = project_idx else {
+                    files_failed.push(format!("{label}: project not in archive state"));
+                    continue;
+                };
+                let project = state_json["projects"][idx].clone();
+                let effective_slug = project
+                    .get("slug")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(slug)
+                    .to_string();
+                match resolve_restore_dir(&project, &settings, &effective_slug)
+                    .and_then(|dest| extract_project_tar(b64, &dest).map(|_| dest))
+                {
+                    Ok(dest) => {
+                        state_json["projects"][idx]["path"] =
+                            json!(dest.display().to_string());
+                        files_restored += 1;
+                    }
+                    Err(err) => files_failed.push(format!("{label}: {err}")),
+                }
+            }
+        }
+
+        // Restore media files (orphaned files are harmless if the
         // state commit below fails).
         emit_progress(&app, "restoring-media", None);
         let mut media_count = 0usize;
@@ -471,7 +784,6 @@ pub async fn import_workspace_archive(
         }
 
         emit_progress(&app, "restoring-state", None);
-        let state_json = payload.get("state").cloned().unwrap_or(json!({}));
         {
             let mut conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
             db::save_state(&mut conn, &state_json)?;
@@ -499,6 +811,9 @@ pub async fn import_workspace_archive(
             "projectCount": project_count,
             "draftCount": draft_count,
             "mediaCount": media_count,
+            "filesRestored": files_restored,
+            "filesUnavailable": files_unavailable,
+            "filesFailed": files_failed,
         }))
     })
     .await
@@ -511,7 +826,7 @@ mod tests {
 
     fn test_env() -> (tempfile::TempDir, Db, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("aven.db");
+        let db_path = dir.path().join("veyn.db");
         let db = db::open(&db_path).unwrap();
         let media_dir = dir.path().join("media");
         std::fs::create_dir_all(&media_dir).unwrap();
@@ -596,7 +911,7 @@ mod tests {
         let png = b"\x89PNG\r\n\x1a\nrest";
         vault_store(&media_dir, &db, "med_test123", "pic.png", "image/png", "image", "png", png).unwrap();
 
-        let (payload, stats) = build_payload(&db, &media_dir).unwrap();
+        let (payload, stats) = build_payload(&db, &media_dir, None).unwrap();
         let files = payload["state"]["projects"][0]["files"].as_array().unwrap();
         let names: Vec<&str> = files.iter().map(|f| f["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"src"));
@@ -619,7 +934,7 @@ mod tests {
             let mut conn = db.lock().unwrap();
             db::save_state(&mut conn, &sample_state()).unwrap();
         }
-        let (payload, _stats) = build_payload(&db, &media_dir).unwrap();
+        let (payload, _stats) = build_payload(&db, &media_dir, None).unwrap();
         let envelope = seal_archive("4321", &serde_json::to_vec(&payload).unwrap()).unwrap();
         let json_bytes = open_archive(&envelope, "4321").unwrap();
         let back: Value = serde_json::from_slice(&json_bytes).unwrap();
@@ -629,7 +944,7 @@ mod tests {
         assert_eq!(loaded_projects, 1);
         // And can be committed back into a fresh DB.
         let dir2 = tempfile::tempdir().unwrap();
-        let db2 = db::open(&dir2.path().join("aven.db")).unwrap();
+        let db2 = db::open(&dir2.path().join("veyn.db")).unwrap();
         let mut conn = db2.lock().unwrap();
         db::save_state(&mut conn, &back["state"]).unwrap();
         let loaded = db::load_state(&conn).unwrap();
@@ -640,6 +955,55 @@ mod tests {
             .map(|f| f["name"].as_str().unwrap()).collect();
         assert!(names.contains(&".git"));
         assert!(!names.contains(&"node_modules"));
+    }
+
+    #[test]
+    fn project_files_pack_extract_roundtrip_and_restore_dir() {
+        // Real project dir on disk with prunable + kept content.
+        let src_dir = tempfile::tempdir().unwrap();
+        let root = src_dir.path().join("myproj");
+        std::fs::create_dir_all(root.join("src/deep")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        std::fs::create_dir_all(root.join(".git/objects")).unwrap();
+        std::fs::write(root.join("src/deep/main.rs"), "fn main() {}").unwrap();
+        std::fs::write(root.join("node_modules/pkg/index.js"), "x").unwrap();
+        std::fs::write(root.join(".git/HEAD"), "ref: main").unwrap();
+        std::fs::write(root.join("README.md"), "hi").unwrap();
+
+        let state = json!({
+            "projects": [{
+                "id": "p1", "slug": "myproj", "name": "MyProj",
+                "path": root.display().to_string(),
+            }],
+            "settings": {"ignoredDirs": ["custom-cache"], "defaultProjectDir": "/nonexistent-base"},
+        });
+        let prune = fsops::archive_prune_set(&[]);
+        let entries = pack_project_files(&state, &prune, None);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].get("unavailable").is_none());
+        let b64 = entries[0]["tarGz"].as_str().unwrap();
+
+        // Extract to a fresh destination — pruned dirs absent, .git kept.
+        let dest_root = tempfile::tempdir().unwrap();
+        let dest = dest_root.path().join("restored");
+        extract_project_tar(b64, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("src/deep/main.rs")).unwrap(), "fn main() {}");
+        assert_eq!(std::fs::read_to_string(dest.join("README.md")).unwrap(), "hi");
+        assert_eq!(std::fs::read_to_string(dest.join(".git/HEAD")).unwrap(), "ref: main");
+        assert!(!dest.join("node_modules").exists());
+
+        // resolve_restore_dir: original path parent exists → original wins.
+        let settings = json!({"defaultProjectDir": "/nonexistent-base"});
+        let d = resolve_restore_dir(&state["projects"][0], &settings, "myproj-2").unwrap();
+        // Original path slot is occupied (root exists) → -1 suffix used.
+        assert!(d.to_string_lossy().contains("myproj"));
+        assert_ne!(d, root);
+
+        // Foreign/missing parent → falls back to ~/Projects/<slug>.
+        let foreign = json!({"path": "/definitely/missing/parent/proj"});
+        let d2 = resolve_restore_dir(&foreign, &settings, "fallback-slug").unwrap();
+        assert!(d2.ends_with("fallback-slug"));
+        assert_ne!(d2, PathBuf::from("/definitely/missing/parent/proj"));
     }
 
     #[test]

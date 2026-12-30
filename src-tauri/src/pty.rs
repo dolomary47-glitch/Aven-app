@@ -2,7 +2,7 @@
 //!
 //! Each frontend terminal tab owns one `PtySession` keyed by session id
 //! in `AppState::terminals`. Output is streamed to the webview as
-//! base64 chunks on `aven://pty-out` (`{ sessionId, data }`) — xterm.js
+//! base64 chunks on `veyn://pty-out` (`{ sessionId, data }`) — xterm.js
 //! accepts `Uint8Array`, so bytes survive UTF-8 boundaries intact.
 
 use crate::commands::editors::find_on_path;
@@ -175,7 +175,7 @@ fn flush_pty_out(app: &AppHandle, session_id: &str, pending: &mut Vec<u8>) {
     let encoded = base64::engine::general_purpose::STANDARD.encode(&pending);
     pending.clear();
     let _ = app.emit(
-        "aven://pty-out",
+        "veyn://pty-out",
         json!({ "sessionId": session_id, "data": encoded }),
     );
 }

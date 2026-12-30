@@ -1,11 +1,11 @@
 //! Structured file logging + panic hook.
 //!
-//! Logs go to `<aven_root>/logs/aven.log` via a daily-rotating,
-//! size-bounded appender (`aven.log.YYYY-MM-DD`). Nothing here ever
+//! Logs go to `<veyn_root>/logs/veyn.log` via a daily-rotating,
+//! size-bounded appender (`veyn.log.YYYY-MM-DD`). Nothing here ever
 //! logs PINs, file contents, or secrets — call sites only record
 //! operational metadata (paths, ids, stage names, durations).
 //!
-//! Verbosity: `AVEN_LOG` or `RUST_LOG` env override, default `info`.
+//! Verbosity: `VEYN_LOG` (or legacy `AVEN_LOG`) / `RUST_LOG` env override, default `info`.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -28,13 +28,14 @@ pub fn init(log_dir: &Path) {
 
     let file_appender = tracing_appender::rolling::Builder::new()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
-        .filename_prefix("aven.log")
+        .filename_prefix("veyn.log")
         .build(log_dir)
         .ok();
 
     prune_old_logs(log_dir);
 
-    let filter = EnvFilter::try_from_env("AVEN_LOG")
+    let filter = EnvFilter::try_from_env("VEYN_LOG")
+        .or_else(|_| EnvFilter::try_from_env("AVEN_LOG"))
         .or_else(|_| EnvFilter::try_from_env("RUST_LOG"))
         .unwrap_or_else(|_| EnvFilter::new("info"));
 
@@ -61,12 +62,12 @@ pub fn init(log_dir: &Path) {
     }
 
     install_panic_hook();
-    tracing::info!(log_dir = %log_dir.display(), "aven logging initialized");
+    tracing::info!(log_dir = %log_dir.display(), "veyn logging initialized");
 }
 
 /// Route panics through tracing before the default hook prints them.
 /// With `panic = "abort"` the hook still runs before the process dies,
-/// so the crash lands in `aven.log` instead of vanishing silently.
+/// so the crash lands in `veyn.log` instead of vanishing silently.
 fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -85,7 +86,7 @@ fn install_panic_hook() {
     }));
 }
 
-/// Delete oldest `aven.log.*` files until both the file-count and
+/// Delete oldest `veyn.log.*` files until both the file-count and
 /// total-size budgets are satisfied. Runs once at startup.
 fn prune_old_logs(log_dir: &Path) {
     let mut logs: Vec<(PathBuf, u64)> = std::fs::read_dir(log_dir)
@@ -94,7 +95,8 @@ fn prune_old_logs(log_dir: &Path) {
                 .filter_map(|e| {
                     let p = e.path();
                     let name = p.file_name()?.to_string_lossy().to_string();
-                    if !(name == "aven.log" || name.starts_with("aven.log.")) {
+                    if !(name == "veyn.log" || name.starts_with("veyn.log.")
+                        || name == "aven.log" || name.starts_with("aven.log.")) {
                         return None;
                     }
                     let size = std::fs::metadata(&p).ok()?.len();

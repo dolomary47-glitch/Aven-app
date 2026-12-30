@@ -20,6 +20,8 @@ import {
   ProjectDraftRecord,
 } from '../../types/aven';
 import { joinOsPath } from '../../services/platform';
+import { isTauriRuntime } from '../../services/tauriBridge';
+import { pickFolderDialog } from '../../services/fsBridge';
 import {
   previewGeneration,
   runProjectGeneration,
@@ -66,6 +68,15 @@ export function GenerateProjectModal({
   const [resultWarnings, setResultWarnings] = useState<string[]>([]);
   const [resultError, setResultError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  const handleBrowseTarget = async () => {
+    try {
+      const picked = await pickFolderDialog();
+      if (picked) setTargetPath(picked);
+    } catch {
+      // Dialog dismissed or unavailable — keep the current path.
+    }
+  };
 
   useEffect(() => {
     if (open && draft) {
@@ -192,6 +203,15 @@ export function GenerateProjectModal({
                     onChange={(e) => setTargetPath(e.target.value)}
                     className="w-full bg-transparent text-xs font-mono text-[var(--text-primary)] focus:outline-none"
                   />
+                  {isTauriRuntime() && (
+                    <button
+                      type="button"
+                      onClick={() => void handleBrowseTarget()}
+                      className="aven-press shrink-0 px-2.5 py-1 text-[11px] font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] whitespace-nowrap"
+                    >
+                      Browse…
+                    </button>
+                  )}
                 </div>
                 {!preview.pathCheck.valid && (
                   <p className="mt-1.5 text-xs text-rose-500 flex items-center gap-1.5">

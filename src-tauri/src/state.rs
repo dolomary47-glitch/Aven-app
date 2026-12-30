@@ -13,7 +13,7 @@ use tauri::AppHandle;
 /// once at startup so commands never re-derive OS conventions.
 #[derive(Debug)]
 #[allow(dead_code)] // fields are consumed by command domains in later phases
-pub struct AvenDirs {
+pub struct VeynDirs {
     pub root: PathBuf,
     pub db: PathBuf,
     pub media: PathBuf,
@@ -22,11 +22,11 @@ pub struct AvenDirs {
     pub logs: PathBuf,
 }
 
-impl AvenDirs {
+impl VeynDirs {
     fn resolve() -> Result<Self, AvenError> {
-        let root = platform::aven_root_dir()?;
+        let root = platform::veyn_root_dir()?;
         Ok(Self {
-            db: root.join("aven.db"),
+            db: root.join("veyn.db"),
             media: root.join("media"),
             archive: root.join("archive"),
             backups: root.join("backups"),
@@ -39,7 +39,7 @@ impl AvenDirs {
 /// Thread-safe shared state. Grows phase by phase (SQLite connection,
 /// PTY session registry, file-watch handles land here).
 pub struct AppState {
-    pub dirs: AvenDirs,
+    pub dirs: VeynDirs,
     /// SQLite handle shared with `spawn_blocking` workers.
     pub db: Db,
     /// Active project file watcher (`notify` debouncer). Only one
@@ -49,13 +49,17 @@ pub struct AppState {
         Arc<Mutex<Option<notify_debouncer_mini::Debouncer<notify::RecommendedWatcher>>>>,
     /// Live PTY sessions keyed by frontend session id.
     pub terminals: Arc<Mutex<HashMap<String, PtySession>>>,
+    /// Session ids whose `pty_close` arrived before `pty_spawn` finished
+    /// registering — the spawn must kill its fresh session instead of
+    /// leaving an orphan. Entries are removed on the next spawn attempt.
+    pub terminal_tombstones: Arc<Mutex<std::collections::HashSet<String>>>,
     #[allow(dead_code)] // used by event-emitting commands in later phases
     pub app_handle: AppHandle,
 }
 
 impl AppState {
     pub fn new(app: &AppHandle) -> Result<Self, AvenError> {
-        let dirs = AvenDirs::resolve()?;
+        let dirs = VeynDirs::resolve()?;
         // Ensure the root exists so later phases can rely on it.
         platform::ensure_dir(&dirs.root)?;
         platform::ensure_dir(&dirs.media)?;
@@ -68,6 +72,7 @@ impl AppState {
             db,
             watcher: Arc::new(Mutex::new(None)),
             terminals: Arc::new(Mutex::new(HashMap::new())),
+            terminal_tombstones: Arc::new(Mutex::new(std::collections::HashSet::new())),
             app_handle: app.clone(),
         })
     }

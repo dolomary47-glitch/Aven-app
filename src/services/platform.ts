@@ -104,26 +104,43 @@ export function joinOsPath(base: string, child: string, os: HostOS = detectHostO
   return `${normalizedBase}${sep}${normalizedChild}`;
 }
 
+// Placeholder account names shipped as defaults before the real OS
+// profile is known. A real home path like `/home/marydolo/…` must never
+// be rewritten to one of these.
+const PLACEHOLDER_USERS = new Set(['dev', 'alex', 'user']);
+
 /**
  * Translates standard home/default project paths across Windows, macOS, and Linux
  * while preserving truly custom absolute drives or mount paths.
+ *
+ * The username embedded in the path wins over the `userName` argument:
+ * a user-browsed `/home/<actual-user>/Projects/…` is never rewritten to
+ * `dev`/`Alex`. Only placeholder usernames (`dev`, `alex`, `user`) or a
+ * bare `~/…` path fall back to `userName`.
  */
 export function adaptPathToOS(rawPath: string, os: HostOS, userName = 'Alex'): string {
   const trimmed = rawPath.trim();
   if (!trimmed) return getDefaultProjectDir(os, userName);
 
-  const userDir = sanitizeUserFolder(userName);
+  const fallbackUser = sanitizeUserFolder(userName);
   const forward = trimmed.replace(/\\/g, '/');
 
-  // Match ~/Projects[/...], /Users/<name>/Projects[/...], /home/<name>/Projects[/...], or C:/Users/<name>/Projects[/...]
+  // Match ~/…, /Users/<name>/…, /home/<name>/…, or C:/Users/<name>/… —
+  // capturing the embedded username so real account names survive.
   const standardMatch = forward.match(
-    /^(?:~|\/Users\/[^/]+|\/home\/[^/]+|[a-zA-Z]:\/Users\/[^/]+)(\/.*)?$/i
+    /^(?:~|\/Users\/([^/]+)|\/home\/([^/]+)|([a-zA-Z]:)\/Users\/([^/]+))(\/.*)?$/i
   );
 
   if (standardMatch) {
-    const tail = (standardMatch[1] ?? '').replace(/^\/+/, '');
+    const embeddedUser = (standardMatch[2] ?? standardMatch[3] ?? standardMatch[4] ?? '')
+      .toLowerCase();
+    const useEmbedded =
+      embeddedUser.length > 0 && !PLACEHOLDER_USERS.has(embeddedUser);
+    const userDir = useEmbedded ? embeddedUser : fallbackUser;
+    const tail = (standardMatch[5] ?? '').replace(/^\/+/, '');
     if (os === 'windows') {
-      const home = `C:\\Users\\${userDir}`;
+      const drive = standardMatch[1] ?? 'C:';
+      const home = `${drive}\\Users\\${userDir}`;
       return tail ? `${home}\\${tail.replace(/\//g, '\\')}` : home;
     }
     const home = os === 'macos' ? `/Users/${userDir}` : `/home/${userDir}`;

@@ -355,7 +355,7 @@ pub fn write_atomic(path: &Path, content: &str) -> Result<(), AvenError> {
     }
     let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_file_name(format!(
-        ".{}.aven-tmp-{}-{}",
+        ".{}.veyn-tmp-{}-{}",
         path.file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".into()),
@@ -469,12 +469,10 @@ pub fn delete_entry(root: &Path, rel: &str, use_trash: bool) -> Result<(), AvenE
 
 /// Permanent-or-trash deletion shared by project removal.
 pub fn delete_path(path: &Path, use_trash: bool) -> Result<(), AvenError> {
-    if use_trash {
-        if trash::delete(path).is_ok() {
-            return Ok(());
-        }
-        // Fall through to permanent delete — trash is best-effort.
+    if use_trash && trash::delete(path).is_ok() {
+        return Ok(());
     }
+    // Fall through to permanent delete — trash is best-effort.
     if path.is_dir() {
         fs::remove_dir_all(path)?;
     } else {
@@ -691,9 +689,7 @@ pub fn dir_size_bytes(path: &Path) -> u64 {
     let mut stack = vec![path.to_path_buf()];
     while let Some(p) = stack.pop() {
         let Ok(meta) = fs::symlink_metadata(&p) else { continue };
-        if meta.file_type().is_symlink() {
-            total += meta.len();
-        } else if meta.is_file() {
+        if meta.file_type().is_symlink() || meta.is_file() {
             total += meta.len();
         } else if meta.is_dir() {
             if let Ok(rd) = fs::read_dir(&p) {
@@ -990,7 +986,7 @@ mod tests {
         let leftovers: Vec<_> = fs::read_dir(root.join("deep/nested"))
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().contains("aven-tmp"))
+            .filter(|e| e.file_name().to_string_lossy().contains("veyn-tmp"))
             .collect();
         assert!(leftovers.is_empty());
     }

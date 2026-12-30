@@ -29,12 +29,15 @@ pub async fn pty_spawn(
     shell: Option<String>,
     cols: u16,
     rows: u16,
+    resume: Option<bool>,
 ) -> Result<(), AvenError> {
     if session_id.is_empty() {
         return Err(AvenError::InvalidInput("session_id is required".into()));
     }
     let app = state.app_handle.clone();
     let terminals = state.terminals_arc();
+    let tombstones = state.terminal_tombstones.clone();
+    let resume = resume.unwrap_or(false);
 
     tauri::async_runtime::spawn_blocking(move || {
         // Validate cwd exists (project root or any directory).
@@ -52,16 +55,45 @@ pub async fn pty_spawn(
             preference
         };
 
+        // Attach mode: a remounting pane asks to reattach to the still-
+        // running session (restoreTerminalSessions). Just resize — the
+        // PTY reader keeps streaming to this session id.
+        if resume {
+            let guard = terminals
+                .lock()
+                .map_err(|_| AvenError::Internal("terminal map poisoned".into()))?;
+            if let Some(session) = guard.get(&session_id) {
+                let _ = session.master.resize(portable_pty::PtySize {
+                    rows: rows.max(1),
+                    cols: cols.max(1),
+                    pixel_width: 0,
+                    pixel_height: 0,
+                });
+                return Ok(());
+            }
+        }
+
         // Respawn semantics: close any existing session with this id.
         if let Some(old) = take_session(&terminals, &session_id) {
             old.kill();
         }
 
         let session = pty::spawn_session(&session_id, &dir, &preference, cols, rows, &app)?;
-        terminals
+        let mut guard = terminals
             .lock()
-            .map_err(|_| AvenError::Internal("terminal map poisoned".into()))?
-            .insert(session_id, session);
+            .map_err(|_| AvenError::Internal("terminal map poisoned".into()))?;
+        // A pty_close that landed while we were spawning wins: kill the
+        // fresh session instead of registering an orphan.
+        let tombstoned = tombstones
+            .lock()
+            .map(|mut t| t.remove(&session_id))
+            .unwrap_or(false);
+        if tombstoned {
+            drop(guard);
+            session.kill();
+            return Ok(());
+        }
+        guard.insert(session_id, session);
         Ok(())
     })
     .await
@@ -130,9 +162,14 @@ pub async fn pty_close(
     session_id: String,
 ) -> Result<(), AvenError> {
     let terminals = state.terminals_arc();
+    let tombstones = state.terminal_tombstones.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(session) = take_session(&terminals, &session_id) {
             session.kill();
+        } else if let Ok(mut t) = tombstones.lock() {
+            // No live session — the spawn may still be in flight.
+            // Tombstone the id so it kills itself on registration.
+            t.insert(session_id);
         }
         Ok(())
     })

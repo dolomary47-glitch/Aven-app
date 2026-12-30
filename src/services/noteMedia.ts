@@ -21,7 +21,7 @@ interface StoredMediaRecord extends StoredMediaMeta {
 
 // In the desktop app, media lives in the Rust vault
 // (<data_dir>/media + `media` table) and is served over the
-// `aven-media://` protocol — no IndexedDB, no base64 in the DOM.
+// `veyn-media://` protocol — no IndexedDB, no base64 in the DOM.
 function tauriMedia(): boolean {
   return isTauriRuntime();
 }

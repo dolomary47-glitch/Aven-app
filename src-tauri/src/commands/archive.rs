@@ -2,14 +2,14 @@
 //!
 //! `archive_project` prunes reproducible build/dependency folders
 //! (`.git` is hard-blocked), then moves the project directory into the
-//! OS archive root (`~/.local/aven/archive`, `~/Library/Application
-//! Support/AVEN/archive`, `%LOCALAPPDATA%\AVEN\archive`) — falling back
+//! OS archive root (`~/.local/veyn/archive`, `~/Library/Application
+//! Support/Veyn/archive`, `%LOCALAPPDATA%\Veyn\archive`) — falling back
 //! to copy+delete across filesystems — and patches the SQLite record.
 //! `restore_project` moves it back to `archivedFromPath`, asking for a
 //! destination via native dialog when the original location is gone or
 //! occupied.
 //!
-//! Progress is reported on `aven://archive-progress`:
+//! Progress is reported on `veyn://archive-progress`:
 //! `{ projectId, stage: "scanning"|"pruning"|"moving"|"done"|"error",
 //!   message?, reclaimedBytes?, prunedCount?, destination? }`
 
@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use tauri::{Emitter, State};
+use tauri_plugin_dialog::DialogExt;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,7 +47,7 @@ fn emit_progress(
             dst.insert(k.clone(), v.clone());
         }
     }
-    let _ = app.emit("aven://archive-progress", payload);
+    let _ = app.emit("veyn://archive-progress", payload);
 }
 
 /// Scan a project and report exactly what archiving would do: unique
@@ -63,7 +64,7 @@ pub async fn preview_archive_project(
                 preview.project_path
             )));
         }
-        let archive_root = crate::platform::aven_archive_dir()?;
+        let archive_root = crate::platform::veyn_archive_dir()?;
         let dest = fsops::unique_archive_dest(&archive_root, &preview.slug);
         let prune = fsops::archive_prune_set(&preview.extra_ignored_dirs);
         let dirs = fsops::find_prunable_dirs(&root, &prune);
@@ -93,7 +94,7 @@ pub struct ArchiveProjectRequest {
 }
 
 /// Prune build dirs, move the project into the archive root, and patch
-/// the SQLite record. Emits `aven://archive-progress` at each stage.
+/// the SQLite record. Emits `veyn://archive-progress` at each stage.
 #[tauri::command]
 pub async fn archive_project(
     state: State<'_, AppState>,
@@ -194,6 +195,7 @@ pub async fn archive_project(
 fn restore_destination(
     project: &Value,
     slug: &str,
+    app: &tauri::AppHandle,
 ) -> Result<PathBuf, AvenError> {
     let original = project
         .get("archivedFromPath")
@@ -214,12 +216,15 @@ fn restore_destination(
     }
 
     // Original location unavailable — ask the user for a parent folder.
-    let picked = tinyfiledialogs::select_folder_dialog(
-        "Choose where to restore the project",
-        "",
-    )
-    .ok_or_else(|| AvenError::InvalidInput("restore cancelled: no destination chosen".into()))?;
-    let parent = PathBuf::from(picked);
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Choose where to restore the project")
+        .blocking_pick_folder()
+        .ok_or_else(|| AvenError::InvalidInput("restore cancelled: no destination chosen".into()))?;
+    let parent = picked
+        .into_path()
+        .map_err(|_| AvenError::InvalidInput("invalid restore destination".into()))?;
     let dest = parent.join(&folder_name);
     if dest.exists() {
         // Suffix like the archive dir does — never overwrite.
@@ -270,7 +275,7 @@ pub async fn restore_project(state: State<'_, AppState>, project_id: String) -> 
             .unwrap_or("project")
             .to_string();
 
-        let dest = restore_destination(&project, &slug)?;
+        let dest = restore_destination(&project, &slug, &app)?;
         if dest.exists() {
             return Err(AvenError::InvalidInput(format!(
                 "restore destination already exists: {}",

@@ -2,7 +2,7 @@ import { isTauriRuntime, invokeAven } from './tauriBridge';
 
 /**
  * Typed wrappers for the Rust PTY commands (`commands/terminal.rs`).
- * Output arrives on the `aven://pty-out` event as
+ * Output arrives on the `veyn://pty-out` event as
  * `{ sessionId, data }` where `data` is base64-encoded bytes — decode
  * with `decodePtyChunk` before handing to xterm.
  */
@@ -21,7 +21,8 @@ export async function ptySpawn(
   cwd: string,
   shell: string | null,
   cols: number,
-  rows: number
+  rows: number,
+  resume = false
 ): Promise<void> {
   await invokeAven('pty_spawn', {
     sessionId,
@@ -29,6 +30,7 @@ export async function ptySpawn(
     shell,
     cols,
     rows,
+    resume,
   });
 }
 

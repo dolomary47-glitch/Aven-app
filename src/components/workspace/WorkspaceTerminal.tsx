@@ -21,6 +21,7 @@ interface WorkspaceTerminalProps {
   project: Project;
   preferredShell: ShellType;
   ignoredDirs: string[];
+  restoreSessions: boolean;
   onCreateEntry: (parentPath: string, name: string, type: 'file' | 'folder') => void;
   onDeleteEntry: (path: string) => void;
   onGitInit: () => void;
@@ -54,7 +55,20 @@ function createInitialSession(shell: ShellType, projectPath: string): TerminalSe
 // ── Real PTY pane (Tauri runtime) ──────────────────────────────────────
 // One xterm.js instance per tab, kept mounted (hidden via `invisible`)
 // so switching tabs never loses scrollback. The PTY session id equals
-// the tab's session id; output arrives on `aven://pty-out`.
+// the tab's session id; output arrives on `veyn://pty-out`.
+
+// Session metadata cached per project so `restoreTerminalSessions` can
+// reattach panes to still-running PTYs after the component unmounts
+// (tab/project switch). Scrollback is not preserved — only the live
+// shell process survives.
+interface CachedTerminalSession {
+  id: string;
+  title: string;
+  shell: ShellType;
+  cwd: string;
+  history: string[];
+}
+const terminalSessionCache = new Map<string, CachedTerminalSession[]>();
 
 function terminalTheme(): NonNullable<ConstructorParameters<typeof Terminal>[0]>['theme'] {
   const css = getComputedStyle(document.documentElement);
@@ -72,11 +86,16 @@ interface XtermSessionPaneProps {
   sessionId: string;
   shell: ShellType;
   cwd: string;
+  keepAlive: boolean;
+  reattach: boolean;
   onTerminal: (sessionId: string, term: Terminal | null) => void;
 }
 
-function XtermSessionPane({ sessionId, shell, cwd, onTerminal }: XtermSessionPaneProps) {
+function XtermSessionPane({ sessionId, shell, cwd, keepAlive, reattach, onTerminal }: XtermSessionPaneProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  // `resume` applies only to the first spawn attempt — later effect
+  // re-runs (shell/cwd change) must respawn, not reattach.
+  const resumeRef = useRef(reattach);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -100,12 +119,14 @@ function XtermSessionPane({ sessionId, shell, cwd, onTerminal }: XtermSessionPan
     onTerminal(sessionId, term);
 
     // Spawn (or respawn on shell/cwd change) with current dimensions.
-    void ptySpawn(sessionId, cwd, shell, term.cols, term.rows).catch((err) => {
+    const resume = resumeRef.current;
+    resumeRef.current = false;
+    void ptySpawn(sessionId, cwd, shell, term.cols, term.rows, resume).catch((err) => {
       term.write(`\r\n\x1b[31m[veyn] failed to start ${shell}: ${String(err)}\x1b[0m\r\n`);
     });
 
     let disposed = false;
-    const unlistenPromise = listen<PtyOutPayload>('aven://pty-out', (e) => {
+    const unlistenPromise = listen<PtyOutPayload>('veyn://pty-out', (e) => {
       if (e.payload.sessionId === sessionId) {
         term.write(decodePtyChunk(e.payload.data));
       }
@@ -129,7 +150,10 @@ function XtermSessionPane({ sessionId, shell, cwd, onTerminal }: XtermSessionPan
       resizeObserver.disconnect();
       dataSub.dispose();
       void unlistenPromise.then((u) => u()).catch(() => {});
-      void ptyClose(sessionId).catch(() => {});
+      // keepAlive (restoreTerminalSessions): leave the PTY running so a
+      // remounted pane can reattach; otherwise close it — the Rust side
+      // tombstones the id so a still-in-flight spawn can't orphan it.
+      if (!keepAlive) void ptyClose(sessionId).catch(() => {});
       onTerminal(sessionId, null);
       term.dispose();
     };
@@ -153,6 +177,7 @@ export function WorkspaceTerminal({
   project,
   preferredShell,
   ignoredDirs,
+  restoreSessions,
   onCreateEntry,
   onDeleteEntry,
   onGitInit,
@@ -160,17 +185,41 @@ export function WorkspaceTerminal({
   onGitCommit,
   onCopyText,
 }: WorkspaceTerminalProps) {
-  const [sessions, setSessions] = useState<TerminalSession[]>(() => [
-    createInitialSession(preferredShell, project.path),
-  ]);
+  const ptyMode = ptySupported();
+  const restoreOn = restoreSessions && ptyMode;
+  const termsRef = useRef(new Map<string, Terminal>());
+  const sessionsRef = useRef<TerminalSession[]>([]);
+
+  const [sessions, setSessions] = useState<TerminalSession[]>(() => {
+    if (!restoreOn) {
+      terminalSessionCache.delete(project.id);
+      return [createInitialSession(preferredShell, project.path)];
+    }
+    const cached = terminalSessionCache.get(project.id);
+    if (cached?.length) {
+      return cached.map((c) => ({
+        id: c.id,
+        title: c.title,
+        shell: c.shell,
+        cwd: c.cwd,
+        history: c.history,
+        lines: [
+          {
+            id: makeId('ln'),
+            kind: 'muted' as const,
+            text: 'Session restored — the shell is still running; scrollback was cleared.',
+          },
+        ],
+      }));
+    }
+    return [createInitialSession(preferredShell, project.path)];
+  });
+  sessionsRef.current = sessions;
   const [activeId, setActiveId] = useState<string>(() => sessions[0]?.id ?? '');
   const [input, setInput] = useState('');
   const [historyIndex, setHistoryIndex] = useState(-1);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  // Real PTY mode (Tauri): xterm instances keyed by session id.
-  const ptyMode = ptySupported();
-  const termsRef = useRef(new Map<string, Terminal>());
 
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0];
 
@@ -182,6 +231,27 @@ export function WorkspaceTerminal({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeSession?.lines.length]);
+
+  // On unmount (tab/project switch): with restore on, cache session
+  // metadata and leave PTYs running — panes skip ptyClose via keepAlive.
+  // With restore off, panes already closed their PTYs during unmount.
+  useEffect(() => {
+    const pid = project.id;
+    return () => {
+      if (!restoreOn) return;
+      terminalSessionCache.set(
+        pid,
+        sessionsRef.current.map((s) => ({
+          id: s.id,
+          title: s.title,
+          shell: s.shell,
+          cwd: s.cwd,
+          history: s.history,
+        }))
+      );
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id, restoreOn]);
 
   const appendLines = (sessionId: string, lines: TerminalLine[], nextCwd?: string, cmd?: string) => {
     setSessions((prev) =>
@@ -210,6 +280,15 @@ export function WorkspaceTerminal({
 
   const closeTab = (id: string) => {
     if (sessions.length <= 1) return;
+    // With session restore on, the pane won't close the PTY itself —
+    // do it explicitly and drop the cached metadata.
+    if (restoreOn && ptyMode) {
+      void ptyClose(id).catch(() => {});
+      const cached = terminalSessionCache.get(project.id);
+      if (cached) {
+        terminalSessionCache.set(project.id, cached.filter((s) => s.id !== id));
+      }
+    }
     const next = sessions.filter((s) => s.id !== id);
     setSessions(next);
     if (activeId === id) setActiveId(next[0].id);
@@ -578,6 +657,8 @@ export function WorkspaceTerminal({
                 sessionId={s.id}
                 shell={s.shell}
                 cwd={project.path}
+                keepAlive={restoreOn}
+                reattach={restoreOn}
                 onTerminal={handleTerminalReady}
               />
             </div>

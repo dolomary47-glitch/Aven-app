@@ -31,13 +31,13 @@
             (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           if (isDark) document.documentElement.classList.add('dark');
           if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
-            document.documentElement.setAttribute('data-aven-tauri', 'true');
+            document.documentElement.setAttribute('data-veyn-tauri', 'true');
           }
         } catch (e) {}
       })();
     </script>
     <style>
-      #aven-boot-shell {
+      #veyn-boot-shell {
         position: fixed;
         inset: 0;
         z-index: 9999;
@@ -47,7 +47,7 @@
         background: #ECEFF2;
         transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
       }
-      html.dark #aven-boot-shell {
+      html.dark #veyn-boot-shell {
         background: #0D1014;
       }
       #aven-boot-core {
@@ -60,7 +60,7 @@
     </style>
   </head>
   <body class="antialiased selection:bg-[#B7F452]/55 selection:text-[#111418]">
-    <div id="aven-boot-shell" aria-hidden="true">
+    <div id="veyn-boot-shell" aria-hidden="true">
       <div id="aven-boot-core"></div>
     </div>
     <div id="root"></div>

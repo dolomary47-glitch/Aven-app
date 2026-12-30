@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -12,6 +12,8 @@ import {
   parseProjectDraft,
 } from '../../services/projectDraft';
 import { getTemplateById, projectTypeIdToLabel } from '../../data/templateRegistry';
+import { isTauriRuntime } from '../../services/tauriBridge';
+import { pickFileDialog, readTextFileAbsolute, fsErrorMessage } from '../../services/fsBridge';
 
 interface DraftImportModalProps {
   open: boolean;
@@ -22,11 +24,15 @@ interface DraftImportModalProps {
 export function DraftImportModal({ open, onClose, onImport }: DraftImportModalProps) {
   const [rawText, setRawText] = useState('');
   const [fileName, setFileName] = useState<string | undefined>(undefined);
+  const [pickError, setPickError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const isDesktop = isTauriRuntime();
 
   useEffect(() => {
     if (open) {
       setRawText('');
       setFileName(undefined);
+      setPickError(null);
     }
   }, [open]);
 
@@ -37,14 +43,31 @@ export function DraftImportModal({ open, onClose, onImport }: DraftImportModalPr
 
   if (!open) return null;
 
+  const applyFileContent = (name: string, content: string) => {
+    setFileName(name);
+    setRawText(content);
+    setPickError(null);
+  };
+
+  const handleNativePick = async () => {
+    setPickError(null);
+    try {
+      const path = await pickFileDialog('Markdown drafts', ['md', 'markdown', 'txt']);
+      if (!path) return;
+      const content = await readTextFileAbsolute(path);
+      applyFileContent(path.split('/').pop() ?? path, content);
+    } catch (err) {
+      setPickError(fsErrorMessage(err));
+    }
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setFileName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setRawText(reader.result);
+        applyFileContent(file.name, reader.result);
       }
     };
     reader.readAsText(file);
@@ -82,19 +105,39 @@ export function DraftImportModal({ open, onClose, onImport }: DraftImportModalPr
         </div>
 
         <div className="p-6 overflow-y-auto flex-1 space-y-4">
-          <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] py-6 px-4 cursor-pointer hover:bg-[var(--bg-hover)] transition-colors">
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => (isDesktop ? void handleNativePick() : fileInputRef.current?.click())}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                isDesktop ? void handleNativePick() : fileInputRef.current?.click();
+              }
+            }}
+            className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] py-6 px-4 cursor-pointer hover:bg-[var(--bg-hover)] transition-colors"
+          >
             <FileUp className="h-5 w-5 text-[var(--text-secondary)]" />
             <span className="text-xs font-medium text-[var(--text-primary)]">
               {fileName ? `Loaded: ${fileName}` : 'Choose a project-draft.md file'}
             </span>
             <span className="text-[11px] text-[var(--text-muted)]">Or paste Markdown content below</span>
-            <input
-              type="file"
-              accept=".md,.markdown,text/markdown,text/plain"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-          </label>
+            {!isDesktop && (
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".md,.markdown,text/markdown,text/plain"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            )}
+          </div>
+          {pickError && (
+            <p className="text-xs text-rose-500 flex items-center gap-1.5">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              {pickError}
+            </p>
+          )}
 
           <textarea
             rows={7}

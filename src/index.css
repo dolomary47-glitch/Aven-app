@@ -140,26 +140,26 @@ body,
 
 /* ── Tauri desktop window chrome ──────────────────────────────────────
    The native window is transparent + undecorated. When unmaximized we
-   paint subtle rounded corners + a hairline inside .aven-window-frame;
+   paint subtle rounded corners + a hairline inside .veyn-window-frame;
    when maximized/fullscreen the frame goes flush (radius 0, no border).
    The frame's transform makes it the containing block for `fixed`
    descendants so modals/overlays clip to the rounded corners too. */
-html[data-aven-tauri='true'] body,
-html[data-aven-tauri='true'] #root {
+html[data-veyn-tauri='true'] body,
+html[data-veyn-tauri='true'] #root {
   background-color: transparent;
 }
 
-html[data-aven-tauri='true'] .aven-window-frame {
+html[data-veyn-tauri='true'] .veyn-window-frame {
   overflow: hidden;
   transform: translateZ(0);
 }
 
-html[data-aven-tauri='true'][data-aven-window='framed'] .aven-window-frame {
+html[data-veyn-tauri='true'][data-veyn-window='framed'] .veyn-window-frame {
   border-radius: 14px;
   box-shadow: inset 0 0 0 1px var(--border-hairline);
 }
 
-html[data-aven-tauri='true'][data-aven-window='framed'] #aven-boot-shell {
+html[data-veyn-tauri='true'][data-veyn-window='framed'] #veyn-boot-shell {
   border-radius: 14px;
 }
 
