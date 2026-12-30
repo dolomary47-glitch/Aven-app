@@ -14,7 +14,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::http::{header, Request, Response, StatusCode};
-use tauri::{Manager, UriSchemeContext, State};
+use tauri::{Manager, State, UriSchemeContext};
 
 fn media_dir(state: &AppState) -> PathBuf {
     state.dirs.media.clone()
@@ -51,7 +51,8 @@ fn ingest_media(
 ) -> Result<Value, AvenError> {
     let sniffed = mediaops::sniff_media(bytes).ok_or_else(|| {
         AvenError::InvalidInput(
-            "unrecognized media format — supported: png, jpg, gif, webp, bmp, avif, mp4, mov, webm".into(),
+            "unrecognized media format — supported: png, jpg, gif, webp, bmp, avif, mp4, mov, webm"
+                .into(),
         )
     })?;
     // The caller's kind must agree with the magic bytes — no trusting
@@ -81,7 +82,9 @@ fn ingest_media(
         created_at,
     };
     {
-        let conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
+        let conn = db
+            .lock()
+            .map_err(|_| AvenError::Internal("db poisoned".into()))?;
         db::media_insert(&conn, &row)?;
     }
     Ok(row_json(&row))
@@ -165,10 +168,7 @@ pub async fn save_media_from_path(
 /// Read vault bytes back out — used by the archive exporter and by the
 /// browser-compat `getNoteMediaBlob` path.
 #[tauri::command]
-pub async fn read_media_bytes(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<Value, AvenError> {
+pub async fn read_media_bytes(state: State<'_, AppState>, id: String) -> Result<Value, AvenError> {
     let dir = media_dir(&state);
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -176,14 +176,15 @@ pub async fn read_media_bytes(
             return Err(AvenError::InvalidInput("invalid media id".into()));
         }
         let row = {
-            let conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
+            let conn = db
+                .lock()
+                .map_err(|_| AvenError::Internal("db poisoned".into()))?;
             db::media_get(&conn, &id)?
         }
         .ok_or_else(|| AvenError::NotFound(format!("no media '{id}'")))?;
         let path = dir.join(mediaops::media_file_name(&id, &row.ext));
-        let bytes = std::fs::read(&path).map_err(|_| {
-            AvenError::NotFound(format!("media file missing for '{id}'"))
-        })?;
+        let bytes = std::fs::read(&path)
+            .map_err(|_| AvenError::NotFound(format!("media file missing for '{id}'")))?;
         Ok(json!({
             "id": row.id,
             "name": row.name,
@@ -198,10 +199,7 @@ pub async fn read_media_bytes(
 }
 
 #[tauri::command]
-pub async fn delete_media(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), AvenError> {
+pub async fn delete_media(state: State<'_, AppState>, id: String) -> Result<(), AvenError> {
     let dir = media_dir(&state);
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -209,7 +207,9 @@ pub async fn delete_media(
             return Err(AvenError::InvalidInput("invalid media id".into()));
         }
         let ext = {
-            let conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
+            let conn = db
+                .lock()
+                .map_err(|_| AvenError::Internal("db poisoned".into()))?;
             match db::media_get(&conn, &id)? {
                 Some(row) => {
                     db::media_delete(&conn, &id)?;
@@ -229,16 +229,15 @@ pub async fn delete_media(
 /// scheme is served over `http://<scheme>.localhost`; elsewhere it's a
 /// direct `scheme://localhost/` URL.
 #[tauri::command]
-pub async fn get_media_url(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<String, AvenError> {
+pub async fn get_media_url(state: State<'_, AppState>, id: String) -> Result<String, AvenError> {
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if !mediaops::valid_media_id(&id) {
             return Err(AvenError::InvalidInput("invalid media id".into()));
         }
-        let conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
+        let conn = db
+            .lock()
+            .map_err(|_| AvenError::Internal("db poisoned".into()))?;
         if db::media_get(&conn, &id)?.is_none() {
             return Err(AvenError::NotFound(format!("no media '{id}'")));
         }
@@ -259,7 +258,9 @@ pub async fn clear_all_media(state: State<'_, AppState>) -> Result<(), AvenError
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
         {
-            let conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
+            let conn = db
+                .lock()
+                .map_err(|_| AvenError::Internal("db poisoned".into()))?;
             db::media_clear(&conn)?;
         }
         if dir.is_dir() {
@@ -371,7 +372,8 @@ pub fn media_protocol(
                 }
             }
             None => {
-                let mut res = media_error(StatusCode::RANGE_NOT_SATISFIABLE, "range not satisfiable");
+                let mut res =
+                    media_error(StatusCode::RANGE_NOT_SATISFIABLE, "range not satisfiable");
                 res.headers_mut().insert(
                     header::CONTENT_RANGE,
                     format!("bytes */{total}").parse().unwrap(),
@@ -389,9 +391,11 @@ pub fn media_protocol(
 
 /// Internal helper for the backup exporter: read vault bytes for an id.
 pub fn vault_bytes(media_dir: &Path, db: &Db, id: &str) -> Result<(MediaRow, Vec<u8>), AvenError> {
-    let conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
-    let row = db::media_get(&conn, id)?
-        .ok_or_else(|| AvenError::NotFound(format!("no media '{id}'")))?;
+    let conn = db
+        .lock()
+        .map_err(|_| AvenError::Internal("db poisoned".into()))?;
+    let row =
+        db::media_get(&conn, id)?.ok_or_else(|| AvenError::NotFound(format!("no media '{id}'")))?;
     drop(conn);
     let path = media_dir.join(mediaops::media_file_name(id, &row.ext));
     let bytes = std::fs::read(&path)
@@ -412,7 +416,9 @@ pub fn vault_store(
     bytes: &[u8],
 ) -> Result<(), AvenError> {
     if !mediaops::valid_media_id(id) {
-        return Err(AvenError::InvalidInput("invalid media id in archive".into()));
+        return Err(AvenError::InvalidInput(
+            "invalid media id in archive".into(),
+        ));
     }
     mediaops::check_size(bytes.len() as u64, kind)?;
     std::fs::create_dir_all(media_dir)?;
@@ -426,7 +432,8 @@ pub fn vault_store(
         ext: ext.to_string(),
         created_at: iso_now(),
     };
-    let conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
+    let conn = db
+        .lock()
+        .map_err(|_| AvenError::Internal("db poisoned".into()))?;
     db::media_insert(&conn, &row)
 }
-

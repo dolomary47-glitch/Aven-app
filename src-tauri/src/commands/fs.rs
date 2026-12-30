@@ -9,7 +9,7 @@
 use crate::error::AvenError;
 use crate::fsops;
 use crate::state::AppState;
-use notify::{RecursiveMode};
+use notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, DebouncedEvent};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -79,7 +79,10 @@ pub async fn pick_image_dialog(app: tauri::AppHandle) -> Result<Option<String>, 
             app.dialog()
                 .file()
                 .set_title("Select image")
-                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"])
+                .add_filter(
+                    "Images",
+                    &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"],
+                )
                 .blocking_pick_file(),
         ))
     })
@@ -130,10 +133,8 @@ pub async fn read_file_text(file_ref: FileRef) -> Result<Value, AvenError> {
     run_fs(move || {
         let root = PathBuf::from(&file_ref.project_root);
         let target = fsops::resolve_in_root(&root, &file_ref.relative_path)?;
-        let result = fsops::read_text_file(
-            &target,
-            file_ref.max_bytes.unwrap_or(fsops::MAX_READ_BYTES),
-        )?;
+        let result =
+            fsops::read_text_file(&target, file_ref.max_bytes.unwrap_or(fsops::MAX_READ_BYTES))?;
         Ok(json!({ "content": result.content, "size": result.size }))
     })
     .await
@@ -153,10 +154,8 @@ pub struct AbsFileRef {
 pub async fn read_text_file_absolute(file_ref: AbsFileRef) -> Result<Value, AvenError> {
     run_fs(move || {
         let target = fsops::canonical_existing(Path::new(&file_ref.path))?;
-        let result = fsops::read_text_file(
-            &target,
-            file_ref.max_bytes.unwrap_or(fsops::MAX_READ_BYTES),
-        )?;
+        let result =
+            fsops::read_text_file(&target, file_ref.max_bytes.unwrap_or(fsops::MAX_READ_BYTES))?;
         Ok(json!({ "content": result.content, "size": result.size }))
     })
     .await
@@ -212,7 +211,11 @@ pub async fn rename_entry(entry_op: EntryOp) -> Result<String, AvenError> {
         let new_name = entry_op
             .new_name
             .ok_or_else(|| AvenError::InvalidInput("newName is required".into()))?;
-        fsops::rename_entry(Path::new(&entry_op.project_root), &entry_op.relative_path, &new_name)
+        fsops::rename_entry(
+            Path::new(&entry_op.project_root),
+            &entry_op.relative_path,
+            &new_name,
+        )
     })
     .await
 }
@@ -275,7 +278,10 @@ pub struct ImportRequest {
 #[tauri::command]
 pub async fn import_existing_folder(import_request: ImportRequest) -> Result<Value, AvenError> {
     run_fs(move || {
-        let info = fsops::import_folder(&import_request.folder_path, &ignored_from(&import_request.ignored_dirs))?;
+        let info = fsops::import_folder(
+            &import_request.folder_path,
+            &ignored_from(&import_request.ignored_dirs),
+        )?;
         Ok(json!({
             "path": info.path.display().to_string(),
             "name": info.name,

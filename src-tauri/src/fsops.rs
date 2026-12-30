@@ -157,9 +157,8 @@ pub fn resolve_in_root(root: &Path, rel: &str) -> Result<PathBuf, AvenError> {
 /// Canonicalize an absolute path that must exist (dialogs, reveal,
 /// import). Returns the canonical form for consistent comparisons.
 pub fn canonical_existing(path: &Path) -> Result<PathBuf, AvenError> {
-    fs::canonicalize(path).map_err(|e| {
-        AvenError::NotFound(format!("path does not exist: {} ({e})", path.display()))
-    })
+    fs::canonicalize(path)
+        .map_err(|e| AvenError::NotFound(format!("path does not exist: {} ({e})", path.display())))
 }
 
 // ── Tree scan ──────────────────────────────────────────────────────────
@@ -217,9 +216,7 @@ impl<'a> Scanner<'a> {
             let is_dir = ft.is_dir() && !ft.is_symlink();
             entries.push((name, entry, is_dir));
         }
-        entries.sort_by(|a, b| {
-            b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0))
-        });
+        entries.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
 
         let mut nodes = Vec::new();
         for (name, entry, is_dir) in entries {
@@ -335,9 +332,8 @@ pub fn read_text_file(path: &Path, max_bytes: u64) -> Result<ReadFileResult, Ave
             "binary file — Veyn only opens text files".into(),
         ));
     }
-    let content = String::from_utf8(buf).map_err(|_| {
-        AvenError::InvalidInput("file is not valid UTF-8 text".into())
-    })?;
+    let content = String::from_utf8(buf)
+        .map_err(|_| AvenError::InvalidInput("file is not valid UTF-8 text".into()))?;
     Ok(ReadFileResult {
         content,
         size: meta.len(),
@@ -427,12 +423,7 @@ pub fn create_entry(root: &Path, rel: &str, kind: &str) -> Result<(), AvenError>
 pub fn rename_entry(root: &Path, rel: &str, new_name: &str) -> Result<String, AvenError> {
     let norm = normalize_relative(rel)?;
     let name = new_name.trim();
-    if name.is_empty()
-        || name.contains('/')
-        || name.contains('\\')
-        || name == "."
-        || name == ".."
-    {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
         return Err(AvenError::InvalidInput(
             "new name must be a single path segment".into(),
         ));
@@ -441,10 +432,13 @@ pub fn rename_entry(root: &Path, rel: &str, new_name: &str) -> Result<String, Av
     if !src.symlink_metadata().is_ok() {
         return Err(AvenError::NotFound(format!("not found: {rel}")));
     }
-    let dst = resolve_in_root(root, &format!(
-        "{}/{name}",
-        norm.rsplit_once('/').map(|(p, _)| p).unwrap_or("")
-    ))?;
+    let dst = resolve_in_root(
+        root,
+        &format!(
+            "{}/{name}",
+            norm.rsplit_once('/').map(|(p, _)| p).unwrap_or("")
+        ),
+    )?;
     if dst.symlink_metadata().is_ok() {
         return Err(AvenError::Conflict(format!("already exists: {name}")));
     }
@@ -487,10 +481,7 @@ pub fn delete_path(path: &Path, use_trash: bool) -> Result<(), AvenError> {
 /// directories. The target must be absolute, must not be a filesystem
 /// or home root, and must be empty (or not yet exist) so scaffolding
 /// can never clobber an existing project.
-pub fn scaffold_project(
-    dir: &Path,
-    files: &[(String, String)],
-) -> Result<usize, AvenError> {
+pub fn scaffold_project(dir: &Path, files: &[(String, String)]) -> Result<usize, AvenError> {
     if !dir.is_absolute() {
         return Err(AvenError::InvalidInput(
             "target directory must be an absolute path".into(),
@@ -688,7 +679,9 @@ pub fn dir_size_bytes(path: &Path) -> u64 {
     let mut total = 0u64;
     let mut stack = vec![path.to_path_buf()];
     while let Some(p) = stack.pop() {
-        let Ok(meta) = fs::symlink_metadata(&p) else { continue };
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
         if meta.file_type().is_symlink() || meta.is_file() {
             total += meta.len();
         } else if meta.is_dir() {
@@ -710,7 +703,9 @@ pub fn find_prunable_dirs(root: &Path, prune: &HashSet<String>) -> Vec<PrunableD
         let Ok(rd) = fs::read_dir(dir) else { return };
         for entry in rd.flatten() {
             let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
             // Only real directories — never follow symlinked dirs.
             if !meta.is_dir() || meta.file_type().is_symlink() {
                 continue;
@@ -781,10 +776,7 @@ pub fn remove_dir_all_robust(path: &Path) -> Result<(), AvenError> {
         Err(first) => {
             make_writable_recursive(path);
             fs::remove_dir_all(path).map_err(|_| {
-                AvenError::Path(format!(
-                    "failed to remove {}: {first}",
-                    path.display()
-                ))
+                AvenError::Path(format!("failed to remove {}: {first}", path.display()))
             })
         }
     }
@@ -954,7 +946,11 @@ mod tests {
         assert!(!paths.iter().any(|p| p.contains(".git")));
         // Metadata only — no `content` key anywhere.
         let src = nodes.iter().find(|n| n["path"] == "src").unwrap();
-        assert!(src["children"].as_array().unwrap().iter().all(|c| c.get("content").is_none()));
+        assert!(src["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c.get("content").is_none()));
     }
 
     #[test]
@@ -1019,7 +1015,10 @@ mod tests {
         ];
         let n = scaffold_project(&target, &files).unwrap();
         assert_eq!(n, 2);
-        assert_eq!(fs::read_to_string(target.join("src/main.ts")).unwrap(), "console.log(1)\n");
+        assert_eq!(
+            fs::read_to_string(target.join("src/main.ts")).unwrap(),
+            "console.log(1)\n"
+        );
         // Second scaffold into the now non-empty dir must fail.
         assert!(scaffold_project(&target, &files).is_err());
         // Traversal inside scaffold payload is rejected.
@@ -1098,7 +1097,10 @@ mod tests {
         assert!(rels.contains(&"custom-cache"));
         // Nothing inside .git may ever be pruned.
         assert!(!rels.iter().any(|r| r.starts_with(".git")));
-        assert_eq!(dirs.iter().map(|d| d.bytes).sum::<u64>(), dirs.iter().map(|d| d.bytes).sum::<u64>());
+        assert_eq!(
+            dirs.iter().map(|d| d.bytes).sum::<u64>(),
+            dirs.iter().map(|d| d.bytes).sum::<u64>()
+        );
         assert!(dirs.iter().all(|d| d.bytes > 0));
     }
 

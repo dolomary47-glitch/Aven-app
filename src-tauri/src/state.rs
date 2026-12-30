@@ -45,8 +45,7 @@ pub struct AppState {
     /// Active project file watcher (`notify` debouncer). Only one
     /// project is watched at a time; `None` when no project is open.
     /// `Arc` so commands can clone it into `spawn_blocking` workers.
-    pub watcher:
-        Arc<Mutex<Option<notify_debouncer_mini::Debouncer<notify::RecommendedWatcher>>>>,
+    pub watcher: Arc<Mutex<Option<notify_debouncer_mini::Debouncer<notify::RecommendedWatcher>>>>,
     /// Live PTY sessions keyed by frontend session id.
     pub terminals: Arc<Mutex<HashMap<String, PtySession>>>,
     /// Session ids whose `pty_close` arrived before `pty_spawn` finished
@@ -103,7 +102,8 @@ impl AppState {
         // Kill any in-flight CLI setup jobs.
         if let Ok(mut jobs) = self.setup_jobs.lock() {
             for (_, job) in jobs.drain() {
-                job.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                job.cancelled
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
                 let pid = job.pid.load(std::sync::atomic::Ordering::SeqCst);
                 if pid > 0 {
                     #[cfg(unix)]

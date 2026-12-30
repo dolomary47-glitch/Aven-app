@@ -35,12 +35,7 @@ pub struct ArchivePreviewRequest {
     pub extra_ignored_dirs: Vec<String>,
 }
 
-fn emit_progress(
-    app: &tauri::AppHandle,
-    project_id: &str,
-    stage: &str,
-    extra: Value,
-) {
+fn emit_progress(app: &tauri::AppHandle, project_id: &str, stage: &str, extra: Value) {
     let mut payload = json!({ "projectId": project_id, "stage": stage });
     if let (Some(dst), Some(src)) = (payload.as_object_mut(), extra.as_object()) {
         for (k, v) in src {
@@ -53,9 +48,7 @@ fn emit_progress(
 /// Scan a project and report exactly what archiving would do: unique
 /// destination, folders to prune, bytes to reclaim, `.git` presence.
 #[tauri::command]
-pub async fn preview_archive_project(
-    preview: ArchivePreviewRequest,
-) -> Result<Value, AvenError> {
+pub async fn preview_archive_project(preview: ArchivePreviewRequest) -> Result<Value, AvenError> {
     run_fs(move || {
         let root = fsops::canonical_existing(Path::new(&preview.project_path))?;
         if !root.is_dir() {
@@ -205,9 +198,7 @@ fn restore_destination(
         .as_ref()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            slug.trim().to_string()
-        });
+        .unwrap_or_else(|| slug.trim().to_string());
 
     if let Some(orig) = &original {
         if orig.parent().map(|p| p.is_dir()).unwrap_or(false) && !orig.exists() {
@@ -221,7 +212,9 @@ fn restore_destination(
         .file()
         .set_title("Choose where to restore the project")
         .blocking_pick_folder()
-        .ok_or_else(|| AvenError::InvalidInput("restore cancelled: no destination chosen".into()))?;
+        .ok_or_else(|| {
+            AvenError::InvalidInput("restore cancelled: no destination chosen".into())
+        })?;
     let parent = picked
         .into_path()
         .map_err(|_| AvenError::InvalidInput("invalid restore destination".into()))?;
@@ -244,7 +237,10 @@ fn restore_destination(
 /// Move a project out of the archive back to its original location (or
 /// a user-picked one), then clear the archive metadata in SQLite.
 #[tauri::command]
-pub async fn restore_project(state: State<'_, AppState>, project_id: String) -> Result<Value, AvenError> {
+pub async fn restore_project(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<Value, AvenError> {
     let app = state.app_handle.clone();
     let db: Db = state.db.clone();
     run_fs(move || {

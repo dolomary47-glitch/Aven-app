@@ -142,7 +142,10 @@ fn prune_files_node(
     let (name, is_dir, path) = {
         let Value::Object(map) = &*node else { return };
         (
-            map.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+            map.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             map.get("type").and_then(Value::as_str) == Some("folder"),
             map.get("path")
                 .and_then(Value::as_str)
@@ -296,7 +299,11 @@ fn pack_project_files(
         return out;
     };
     for p in projects {
-        let id = p.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let id = p
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let slug = p
             .get("slug")
             .and_then(Value::as_str)
@@ -307,7 +314,11 @@ fn pack_project_files(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let path = p.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        let path = p
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let root = PathBuf::from(&path);
         if path.is_empty() || !root.is_dir() {
             out.push(json!({
@@ -319,16 +330,20 @@ fn pack_project_files(
         if let Some(app) = app {
             emit_progress(app, "packing-files", Some(name.clone()));
         }
-        let mut stats = PackStats { files: 0, bytes: 0, skipped: 0 };
+        let mut stats = PackStats {
+            files: 0,
+            bytes: 0,
+            skipped: 0,
+        };
         let packed = (|| -> Result<Vec<u8>, AvenError> {
             let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
                 Vec::new(),
                 flate2::Compression::default(),
             ));
             append_tree(&mut builder, &root, Path::new(""), prune, &mut stats);
-            let enc = builder.into_inner().map_err(|e| {
-                AvenError::Internal(format!("tar finalize failed: {e}"))
-            })?;
+            let enc = builder
+                .into_inner()
+                .map_err(|e| AvenError::Internal(format!("tar finalize failed: {e}")))?;
             Ok(enc.finish()?)
         })();
         match packed {
@@ -440,9 +455,9 @@ fn extract_project_tar(b64: &str, dest: &Path) -> Result<u64, AvenError> {
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        entry
-            .unpack(&out)
-            .map_err(|e| AvenError::Internal(format!("failed to restore {}: {e}", rel.display())))?;
+        entry.unpack(&out).map_err(|e| {
+            AvenError::Internal(format!("failed to restore {}: {e}", rel.display()))
+        })?;
         total += entry.size();
         if total > MAX_EXTRACT_BYTES {
             return Err(AvenError::InvalidArchive(
@@ -461,7 +476,9 @@ fn build_payload(
     app: Option<&tauri::AppHandle>,
 ) -> Result<(Value, PayloadStats), AvenError> {
     let mut state = {
-        let conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
+        let conn = db
+            .lock()
+            .map_err(|_| AvenError::Internal("db poisoned".into()))?;
         db::load_state(&conn)?
     };
 
@@ -528,10 +545,7 @@ fn build_payload(
     payload_map.insert("format".into(), json!("veyn-workspace-archive"));
     payload_map.insert("version".into(), json!(1));
     payload_map.insert("projectFiles".into(), json!(project_files));
-    payload_map.insert(
-        "exportedAt".into(),
-        json!(chrono::Utc::now().to_rfc3339()),
-    );
+    payload_map.insert("exportedAt".into(), json!(chrono::Utc::now().to_rfc3339()));
     payload_map.insert("excludedDirs".into(), json!(removed.clone()));
     payload_map.insert("reclaimedBytes".into(), json!(reclaimed));
     payload_map.insert("state".into(), state.clone());
@@ -666,7 +680,9 @@ pub async fn import_workspace_archive(
             return Err(AvenError::InvalidInput("archive path is not a file".into()));
         }
         if meta.len() > MAX_ARCHIVE_BYTES {
-            return Err(AvenError::InvalidArchive("archive file is too large".into()));
+            return Err(AvenError::InvalidArchive(
+                "archive file is too large".into(),
+            ));
         }
         let bytes = std::fs::read(&src)?;
 
@@ -675,9 +691,8 @@ pub async fn import_workspace_archive(
         let json_bytes = open_archive(&bytes, &pin_z)?;
 
         emit_progress(&app, "verifying", None);
-        let payload: Value = serde_json::from_slice(&json_bytes).map_err(|_| {
-            AvenError::InvalidArchive("archive contents appear corrupted".into())
-        })?;
+        let payload: Value = serde_json::from_slice(&json_bytes)
+            .map_err(|_| AvenError::InvalidArchive("archive contents appear corrupted".into()))?;
         if payload.get("format").and_then(Value::as_str) != Some("veyn-workspace-archive")
             || payload.get("state").is_none()
             || payload
@@ -690,7 +705,9 @@ pub async fn import_workspace_archive(
                 .and_then(|s| s.get("settings"))
                 .is_none()
         {
-            return Err(AvenError::InvalidArchive("unexpected archive format".into()));
+            return Err(AvenError::InvalidArchive(
+                "unexpected archive format".into(),
+            ));
         }
 
         // Restore project source trees to disk first — paths are patched
@@ -710,7 +727,10 @@ pub async fn import_workspace_archive(
                     .and_then(Value::as_str)
                     .unwrap_or(pid)
                     .to_string();
-                if e.get("unavailable").and_then(Value::as_bool).unwrap_or(false) {
+                if e.get("unavailable")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
                     files_unavailable += 1;
                     continue;
                 }
@@ -744,8 +764,7 @@ pub async fn import_workspace_archive(
                     .and_then(|dest| extract_project_tar(b64, &dest).map(|_| dest))
                 {
                     Ok(dest) => {
-                        state_json["projects"][idx]["path"] =
-                            json!(dest.display().to_string());
+                        state_json["projects"][idx]["path"] = json!(dest.display().to_string());
                         files_restored += 1;
                     }
                     Err(err) => files_failed.push(format!("{label}: {err}")),
@@ -769,7 +788,8 @@ pub async fn import_workspace_archive(
                     continue;
                 };
                 // ext is vault-controlled on export; re-derive defensively.
-                let safe_ext = if ext.bytes().all(|b| b.is_ascii_alphanumeric()) && !ext.is_empty() {
+                let safe_ext = if ext.bytes().all(|b| b.is_ascii_alphanumeric()) && !ext.is_empty()
+                {
                     ext.to_string()
                 } else {
                     match mediaops::sniff_media(&bytes) {
@@ -785,7 +805,9 @@ pub async fn import_workspace_archive(
 
         emit_progress(&app, "restoring-state", None);
         {
-            let mut conn = db.lock().map_err(|_| AvenError::Internal("db poisoned".into()))?;
+            let mut conn = db
+                .lock()
+                .map_err(|_| AvenError::Internal("db poisoned".into()))?;
             db::save_state(&mut conn, &state_json)?;
         }
 
@@ -866,7 +888,8 @@ mod tests {
 
     #[test]
     fn seal_open_roundtrip_valid_pin() {
-        let payload = json!({"format":"veyn-workspace-archive","version":1,"state":{"projects":[]}});
+        let payload =
+            json!({"format":"veyn-workspace-archive","version":1,"state":{"projects":[]}});
         let bytes = seal_archive("1234", payload.to_string().as_bytes()).unwrap();
         // Envelope layout checks.
         assert_eq!(&bytes[..6], b"VEYN\x01\x01");
@@ -892,12 +915,18 @@ mod tests {
         assert!(matches!(err, AvenError::InvalidArchive(_)));
 
         let short = vec![0u8; 10];
-        assert!(matches!(open_archive(&short, "1234"), Err(AvenError::InvalidArchive(_))));
+        assert!(matches!(
+            open_archive(&short, "1234"),
+            Err(AvenError::InvalidArchive(_))
+        ));
 
         // Truncated ciphertext (still ≥ tag length) → GCM auth failure.
         let mut trunc = seal_archive("1234", b"{}").unwrap();
         trunc.truncate(HEADER_LEN + 20);
-        assert!(matches!(open_archive(&trunc, "1234"), Err(AvenError::InvalidPin(_))));
+        assert!(matches!(
+            open_archive(&trunc, "1234"),
+            Err(AvenError::InvalidPin(_))
+        ));
     }
 
     #[test]
@@ -909,7 +938,17 @@ mod tests {
         }
         // Store a media file referenced by the note content.
         let png = b"\x89PNG\r\n\x1a\nrest";
-        vault_store(&media_dir, &db, "med_test123", "pic.png", "image/png", "image", "png", png).unwrap();
+        vault_store(
+            &media_dir,
+            &db,
+            "med_test123",
+            "pic.png",
+            "image/png",
+            "image",
+            "png",
+            png,
+        )
+        .unwrap();
 
         let (payload, stats) = build_payload(&db, &media_dir, None).unwrap();
         let files = payload["state"]["projects"][0]["files"].as_array().unwrap();
@@ -918,7 +957,10 @@ mod tests {
         assert!(names.contains(&".git"), ".git must be preserved");
         assert!(!names.contains(&"node_modules"));
         assert!(!names.contains(&"custom-cache"));
-        assert!(stats.removed_dirs.iter().any(|d| d.contains("node_modules")));
+        assert!(stats
+            .removed_dirs
+            .iter()
+            .any(|d| d.contains("node_modules")));
         assert!(stats.reclaimed_bytes >= 999);
         // Media bundled by id.
         let media = payload["media"].as_array().unwrap();
@@ -951,8 +993,11 @@ mod tests {
         assert_eq!(loaded["projects"][0]["name"], json!("Demo"));
         // .git folder survived inside the exported tree.
         let names: Vec<&str> = loaded["projects"][0]["files"]
-            .as_array().unwrap().iter()
-            .map(|f| f["name"].as_str().unwrap()).collect();
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
         assert!(names.contains(&".git"));
         assert!(!names.contains(&"node_modules"));
     }
@@ -987,9 +1032,18 @@ mod tests {
         let dest_root = tempfile::tempdir().unwrap();
         let dest = dest_root.path().join("restored");
         extract_project_tar(b64, &dest).unwrap();
-        assert_eq!(std::fs::read_to_string(dest.join("src/deep/main.rs")).unwrap(), "fn main() {}");
-        assert_eq!(std::fs::read_to_string(dest.join("README.md")).unwrap(), "hi");
-        assert_eq!(std::fs::read_to_string(dest.join(".git/HEAD")).unwrap(), "ref: main");
+        assert_eq!(
+            std::fs::read_to_string(dest.join("src/deep/main.rs")).unwrap(),
+            "fn main() {}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dest.join("README.md")).unwrap(),
+            "hi"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dest.join(".git/HEAD")).unwrap(),
+            "ref: main"
+        );
         assert!(!dest.join("node_modules").exists());
 
         // resolve_restore_dir: original path parent exists → original wins.
@@ -1010,7 +1064,17 @@ mod tests {
     fn vault_store_and_read_roundtrip() {
         let (_dir, db, media_dir) = test_env();
         let bytes = b"\x89PNG\r\n\x1a\nfakepng";
-        vault_store(&media_dir, &db, "med_rt1", "a.png", "image/png", "image", "png", bytes).unwrap();
+        vault_store(
+            &media_dir,
+            &db,
+            "med_rt1",
+            "a.png",
+            "image/png",
+            "image",
+            "png",
+            bytes,
+        )
+        .unwrap();
         let (row, got) = vault_bytes(&media_dir, &db, "med_rt1").unwrap();
         assert_eq!(row.mime_type, "image/png");
         assert_eq!(got, bytes);

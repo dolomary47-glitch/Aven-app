@@ -175,8 +175,7 @@ pub fn spawn_session(
             match reader.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let encoded =
-                        base64::engine::general_purpose::STANDARD.encode(&chunk[..n]);
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(&chunk[..n]);
                     let _ = app.emit(
                         "veyn://pty-out",
                         json!({ "sessionId": sid, "data": encoded }),

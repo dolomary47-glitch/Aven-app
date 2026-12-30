@@ -41,10 +41,7 @@ fn ensure_window_on_screen(
         let msize = m.size();
         let mscale = m.scale_factor();
         let (mx, my) = (mpos.x as f64 / mscale, mpos.y as f64 / mscale);
-        let (mw, mh) = (
-            msize.width as f64 / mscale,
-            msize.height as f64 / mscale,
-        );
+        let (mw, mh) = (msize.width as f64 / mscale, msize.height as f64 / mscale);
         // The window's top-left corner must land inside some monitor.
         wx >= mx - 1.0 && wx < mx + mw && wy >= my - 1.0 && wy < my + mh
     });

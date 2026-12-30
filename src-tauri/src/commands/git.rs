@@ -32,7 +32,11 @@ const MAX_COMMIT_FILE_CONTENTS: usize = 3;
 /// Run `git -C <cwd> <args>` with prompts disabled and a hard timeout.
 /// Returns `(stdout, stderr, exit_code)`; non-zero exits are NOT errors —
 /// callers inspect stderr for friendly messages.
-fn run_git(cwd: &Path, args: &[&str], timeout: Duration) -> Result<(Vec<u8>, Vec<u8>, i32), AvenError> {
+fn run_git(
+    cwd: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<(Vec<u8>, Vec<u8>, i32), AvenError> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(cwd)
@@ -46,7 +50,8 @@ fn run_git(cwd: &Path, args: &[&str], timeout: Duration) -> Result<(Vec<u8>, Vec
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 AvenError::NotFound(
-                    "git is not installed or not on PATH — install Git to use version control".into(),
+                    "git is not installed or not on PATH — install Git to use version control"
+                        .into(),
                 )
             } else {
                 AvenError::Internal(format!("failed to run git: {e}"))
@@ -97,7 +102,9 @@ fn git_ok(cwd: &Path, args: &[&str], timeout: Duration) -> Result<String, AvenEr
 fn git_failure(stderr: &[u8]) -> AvenError {
     let msg = String::from_utf8_lossy(stderr).trim().to_string();
     let first = msg.lines().next().unwrap_or("git command failed");
-    if msg.contains("Please tell me who you are") || msg.contains("user.name") && msg.contains("user.email") {
+    if msg.contains("Please tell me who you are")
+        || msg.contains("user.name") && msg.contains("user.email")
+    {
         return AvenError::InvalidInput(
             "Git author identity is not configured — set user.name and user.email in your git config".into(),
         );
@@ -106,7 +113,9 @@ fn git_failure(stderr: &[u8]) -> AvenError {
         return AvenError::InvalidInput("not a git repository".into());
     }
     if msg.contains("nothing to commit") {
-        return AvenError::InvalidInput("nothing to commit — stage changes or write a message".into());
+        return AvenError::InvalidInput(
+            "nothing to commit — stage changes or write a message".into(),
+        );
     }
     if msg.contains("empty ident") || msg.contains("empty ident name") {
         return AvenError::InvalidInput(
@@ -305,9 +314,13 @@ fn load_commits(cwd: &Path, limit: usize) -> Result<Vec<Value>, AvenError> {
     for c in &mut commits {
         let hash = c["hash"].as_str().unwrap_or("").to_string();
         let mut files = commit_files(cwd, &hash);
-        let parent_ok = run_git(cwd, &["rev-parse", "--verify", &format!("{hash}^")], GIT_TIMEOUT)
-            .map(|(_, _, code)| code == 0)
-            .unwrap_or(false);
+        let parent_ok = run_git(
+            cwd,
+            &["rev-parse", "--verify", &format!("{hash}^")],
+            GIT_TIMEOUT,
+        )
+        .map(|(_, _, code)| code == 0)
+        .unwrap_or(false);
         for f in files.iter_mut().take(MAX_COMMIT_FILE_CONTENTS) {
             if blob_budget == 0 {
                 break;
@@ -315,7 +328,8 @@ fn load_commits(cwd: &Path, limit: usize) -> Result<Vec<Value>, AvenError> {
             let path = f["path"].as_str().unwrap_or("").to_string();
             if parent_ok {
                 blob_budget = blob_budget.saturating_sub(1);
-                f["previousContent"] = json!(git_blob_text(cwd, &format!("{hash}^"), &path).unwrap_or_default());
+                f["previousContent"] =
+                    json!(git_blob_text(cwd, &format!("{hash}^"), &path).unwrap_or_default());
             }
             blob_budget = blob_budget.saturating_sub(1);
             f["currentContent"] = json!(git_blob_text(cwd, &hash, &path).unwrap_or_default());
@@ -331,16 +345,20 @@ fn load_commits(cwd: &Path, limit: usize) -> Result<Vec<Value>, AvenError> {
 fn build_state(cwd: &Path) -> Result<Value, AvenError> {
     let root = repo_root(cwd);
 
-    let branch = git_ok(&root, &["symbolic-ref", "--short", "-q", "HEAD"], GIT_TIMEOUT)
-        .map(|s| s.trim().to_string())
-        .ok()
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            git_ok(&root, &["rev-parse", "--short", "HEAD"], GIT_TIMEOUT)
-                .ok()
-                .map(|s| format!("(detached {})", s.trim()))
-        })
-        .unwrap_or_else(|| "main".into());
+    let branch = git_ok(
+        &root,
+        &["symbolic-ref", "--short", "-q", "HEAD"],
+        GIT_TIMEOUT,
+    )
+    .map(|s| s.trim().to_string())
+    .ok()
+    .filter(|s| !s.is_empty())
+    .or_else(|| {
+        git_ok(&root, &["rev-parse", "--short", "HEAD"], GIT_TIMEOUT)
+            .ok()
+            .map(|s| format!("(detached {})", s.trim()))
+    })
+    .unwrap_or_else(|| "main".into());
 
     // ahead/behind vs upstream (best effort)
     let (ahead, behind) = git_ok(
@@ -351,7 +369,10 @@ fn build_state(cwd: &Path) -> Result<Value, AvenError> {
     .ok()
     .and_then(|s| {
         let mut it = s.split_whitespace();
-        Some((it.next()?.parse::<u32>().ok()?, it.next()?.parse::<u32>().ok()?))
+        Some((
+            it.next()?.parse::<u32>().ok()?,
+            it.next()?.parse::<u32>().ok()?,
+        ))
     })
     .unwrap_or((0, 0));
 
@@ -501,7 +522,11 @@ pub async fn git_unstage(
     stage_paths(project_path, paths, true).await
 }
 
-async fn stage_paths(project_path: String, paths: Vec<String>, unstage: bool) -> Result<Value, AvenError> {
+async fn stage_paths(
+    project_path: String,
+    paths: Vec<String>,
+    unstage: bool,
+) -> Result<Value, AvenError> {
     run_fs(move || {
         let dir = fsops::canonical_existing(&PathBuf::from(&project_path))?;
         if !is_repo(&dir) {
@@ -600,9 +625,13 @@ pub async fn git_branches(
             return Ok(json!({ "isRepo": false, "branches": [], "current": "" }));
         }
         let root = repo_root(&dir);
-        let current = git_ok(&root, &["symbolic-ref", "--short", "-q", "HEAD"], GIT_TIMEOUT)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default();
+        let current = git_ok(
+            &root,
+            &["symbolic-ref", "--short", "-q", "HEAD"],
+            GIT_TIMEOUT,
+        )
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
         let raw = git_ok(&root, &["branch", "--format=%(refname:short)"], GIT_TIMEOUT)?;
         let branches: Vec<String> = raw
             .lines()
@@ -690,7 +719,11 @@ pub async fn git_diff(
         }
         let root = repo_root(&dir);
         let mut git_args: Vec<String> = Vec::new();
-        if let Some(hash) = commit_hash.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+        if let Some(hash) = commit_hash
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+        {
             // `git show --format=` prints just the patch for the commit.
             git_args.push("show".into());
             git_args.push("--format=".into());
@@ -701,7 +734,11 @@ pub async fn git_diff(
             git_args.push("HEAD".into());
         }
         git_args.push("--".into());
-        if let Some(fp) = file_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        if let Some(fp) = file_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
             git_args.push(fsops::normalize_relative(fp)?);
         }
         let arg_refs: Vec<&str> = git_args.iter().map(|s| s.as_str()).collect();
@@ -720,7 +757,6 @@ pub async fn git_diff(
     .await
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -732,7 +768,11 @@ mod tests {
         let root = dir.path();
         assert!(run_git(root, &["init", "-b", "main"], GIT_TIMEOUT).is_ok());
         // Local identity so commits work without global gitconfig.
-        let _ = run_git(root, &["config", "user.email", "test@veyn.dev"], GIT_TIMEOUT);
+        let _ = run_git(
+            root,
+            &["config", "user.email", "test@veyn.dev"],
+            GIT_TIMEOUT,
+        );
         let _ = run_git(root, &["config", "user.name", "Aven Test"], GIT_TIMEOUT);
         fs::write(root.join("hello.txt"), "hello\n").unwrap();
         assert!(run_git(root, &["add", "-A"], GIT_TIMEOUT).is_ok());

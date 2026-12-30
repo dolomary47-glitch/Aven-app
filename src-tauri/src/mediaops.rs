@@ -130,7 +130,10 @@ mod tests {
         assert_eq!(sniff_media(mp4).unwrap().kind, "video");
         let mov = b"\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00";
         assert_eq!(sniff_media(mov).unwrap().ext, "mov");
-        assert_eq!(sniff_media(&[0x1a, 0x45, 0xdf, 0xa3, 0, 0]).unwrap().ext, "webm");
+        assert_eq!(
+            sniff_media(&[0x1a, 0x45, 0xdf, 0xa3, 0, 0]).unwrap().ext,
+            "webm"
+        );
         assert!(sniff_media(b"plain text").is_none());
         assert!(sniff_media(b"").is_none());
     }

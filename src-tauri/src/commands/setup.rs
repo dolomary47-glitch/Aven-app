@@ -178,7 +178,9 @@ fn spawn_step(
                 Some(&format!("Required tool '{tool}' was not found on PATH.")),
                 "error",
             );
-            return Err(AvenError::NotFound(format!("required tool '{tool}' not found")));
+            return Err(AvenError::NotFound(format!(
+                "required tool '{tool}' not found"
+            )));
         }
     }
 
@@ -233,10 +235,24 @@ fn spawn_step(
     // read_line is fine here: CLI tools emit newline-terminated output
     // (unlike interactive shell prompts).
     if let Some(pipe) = child.stdout.take() {
-        stream_lines(app.clone(), job_id.to_string(), label.to_string(), percent, pipe, false);
+        stream_lines(
+            app.clone(),
+            job_id.to_string(),
+            label.to_string(),
+            percent,
+            pipe,
+            false,
+        );
     }
     if let Some(pipe) = child.stderr.take() {
-        stream_lines(app.clone(), job_id.to_string(), label.to_string(), percent, pipe, true);
+        stream_lines(
+            app.clone(),
+            job_id.to_string(),
+            label.to_string(),
+            percent,
+            pipe,
+            true,
+        );
     }
 
     // Poll so a cancel flag can interrupt wait() promptly.
@@ -278,7 +294,11 @@ fn stream_lines<R: std::io::Read + Send + 'static>(
             if text.is_empty() {
                 continue;
             }
-            let kind = if is_err { "error" } else { classify_line(&text) };
+            let kind = if is_err {
+                "error"
+            } else {
+                classify_line(&text)
+            };
             emit_log(&app, &job_id, &label, percent, None, Some(&text), kind);
         }
     });
@@ -353,7 +373,13 @@ pub async fn run_project_setup(
             }
             let percent = 38 + (i as u32 * 34) / total.max(1);
             match spawn_step(
-                &app, &job, &job_id, &step.label, percent, &step.command, &dir,
+                &app,
+                &job,
+                &job_id,
+                &step.label,
+                percent,
+                &step.command,
+                &dir,
             ) {
                 Ok(0) => {
                     executed.push(step.command.clone());
@@ -398,17 +424,22 @@ pub async fn run_project_setup(
             }
         }
 
-        jobs.lock()
-            .ok()
-            .map(|mut m| m.remove(&job_id));
+        jobs.lock().ok().map(|mut m| m.remove(&job_id));
 
         if let Ok(v) = &mut outcome {
             if v.get("ok").and_then(Value::as_bool) == Some(true) {
                 if let Some(obj) = v.as_object_mut() {
                     obj.insert("executedCommands".to_string(), json!(executed));
                 }
-                emit_log(&app, &job_id, "Setup complete", 72, None,
-                    Some("All setup commands finished successfully."), "success");
+                emit_log(
+                    &app,
+                    &job_id,
+                    "Setup complete",
+                    72,
+                    None,
+                    Some("All setup commands finished successfully."),
+                    "success",
+                );
             }
         }
         outcome
