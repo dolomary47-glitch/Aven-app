@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { ArrowUpRight, Calendar, Copy, ExternalLink, Menu, Minus, Square, X } from 'lucide-react';
 import { EditorConfig, Project } from '../../types/aven';
 import { BrandMark } from '../common/BrandMark';
@@ -15,6 +14,7 @@ interface WindowBarProps {
   onOpenEditor: (projectId: string) => void;
   onOpenMobileMenu: () => void;
   onWindowAction: (action: 'minimize' | 'maximize' | 'close') => void;
+  maximized: boolean;
 }
 
 export function WindowBar({
@@ -26,29 +26,17 @@ export function WindowBar({
   onOpenEditor,
   onOpenMobileMenu,
   onWindowAction,
+  maximized,
 }: WindowBarProps) {
-  const [maximized, setMaximized] = useState(false);
 
   const today = new Date().toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'long',
   });
 
-  const handleToggleMaximize = () => {
-    setMaximized((m) => !m);
-    onWindowAction('maximize');
-  };
-
   return (
     <header
       data-tauri-drag-region
-      onDoubleClick={(e) => {
-        // Double-click on empty drag-region space toggles maximize,
-        // matching native titlebar behavior. Interactive children are exempt.
-        const el = e.target as HTMLElement;
-        if (el.closest('button, a, input, select, textarea, [role="button"]')) return;
-        onWindowAction('maximize');
-      }}
       className="h-16 px-4 md:px-6 flex items-center justify-between gap-4 shrink-0 select-none bg-transparent"
     >
       {/* Left: Mobile menu + Minimal Brand Mark */}
@@ -142,7 +130,7 @@ export function WindowBar({
         </button>
         <button
           type="button"
-          onClick={handleToggleMaximize}
+          onClick={() => onWindowAction('maximize')}
           title={maximized ? 'Restore window' : 'Maximize window'}
           aria-label={maximized ? 'Restore window' : 'Maximize window'}
           className="aven-press h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"

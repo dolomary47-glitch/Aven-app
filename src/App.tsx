@@ -394,6 +394,7 @@ export default function App() {
 
   // Native window chrome state: rounded corners only while unmaximized.
   const [windowFramed, setWindowFramed] = useState(true);
+  const [windowMaximized, setWindowMaximized] = useState(false);
 
   // Tauri: reveal the initially-hidden window once React has mounted, and
   // subscribe to chrome-state pushes (resize/maximize/fullscreen/DPI).
@@ -407,6 +408,7 @@ export default function App() {
       // never flashes rounded corners before React re-renders.
       document.documentElement.setAttribute('data-aven-window', framed ? 'framed' : 'flush');
       setWindowFramed(framed);
+      setWindowMaximized(s.maximized && !s.fullscreen);
     };
     void (async () => {
       try {
@@ -1629,6 +1631,7 @@ export default function App() {
             onOpenEditor={(id) => handleOpenEditor(id)}
             onOpenMobileMenu={() => setMobileNavOpen(true)}
             onWindowAction={handleWindowAction}
+            maximized={windowMaximized}
           />
         </div>
 
