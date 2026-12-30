@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css';
 import { listen } from '@tauri-apps/api/event';
 import { Project, ShellType, TerminalLine, TerminalSession } from '../../types/aven';
 import { findNodeByPath, flattenFiles, makeId } from '../../services/storage';
+import { detectHostOS } from '../../services/platform';
 import { AvenSelect } from '../common/AvenSelect';
 import {
   decodePtyChunk,
@@ -111,21 +112,17 @@ function XtermSessionPane({ sessionId, shell, cwd, keepAlive, reattach, onTermin
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    try {
-      fit.fit();
-    } catch {
-      // hidden pane — will fit when it becomes visible again
-    }
-    onTerminal(sessionId, term);
-
-    // Spawn (or respawn on shell/cwd change) with current dimensions.
-    const resume = resumeRef.current;
-    resumeRef.current = false;
-    void ptySpawn(sessionId, cwd, shell, term.cols, term.rows, resume).catch((err) => {
-      term.write(`\r\n\x1b[31m[veyn] failed to start ${shell}: ${String(err)}\x1b[0m\r\n`);
-    });
 
     let disposed = false;
+    // `resume` applies only to the first spawn attempt — later effect
+    // re-runs (shell/cwd change) must respawn, not reattach.
+    const resume = resumeRef.current;
+    resumeRef.current = false;
+    let spawned = false;
+
+    // Subscribe BEFORE spawning: bytes emitted between openpty and a
+    // late listener attach would otherwise be dropped — including the
+    // shell's initial prompt.
     const unlistenPromise = listen<PtyOutPayload>('veyn://pty-out', (e) => {
       if (e.payload.sessionId === sessionId) {
         term.write(decodePtyChunk(e.payload.data));
@@ -134,11 +131,39 @@ function XtermSessionPane({ sessionId, shell, cwd, keepAlive, reattach, onTermin
     const dataSub = term.onData((d) => {
       void ptyWrite(sessionId, d).catch(() => {});
     });
+
+    // Only spawn once the container has real layout — a 0×0 or hidden
+    // pane makes bash/zsh withhold the prompt until the first keystroke.
+    const trySpawn = () => {
+      if (disposed || spawned) return;
+      try {
+        fit.fit();
+      } catch {
+        return; // not measurable yet — ResizeObserver will retry
+      }
+      if (term.cols < 40 || term.rows < 10) return;
+      spawned = true;
+      onTerminal(sessionId, term);
+      void ptySpawn(sessionId, cwd, shell, term.cols, term.rows, resume)
+        .then(() => {
+          // Focus after spawn so the caret sits next to the prompt.
+          requestAnimationFrame(() => term.focus());
+        })
+        .catch((err) => {
+          term.write(`\r\n\x1b[31m[veyn] failed to start ${shell}: ${String(err)}\x1b[0m\r\n`);
+        });
+    };
+    requestAnimationFrame(trySpawn);
+
     const resizeObserver = new ResizeObserver(() => {
       if (disposed) return;
       try {
         fit.fit();
-        void ptyResize(sessionId, term.cols, term.rows).catch(() => {});
+        if (spawned) {
+          void ptyResize(sessionId, term.cols, term.rows).catch(() => {});
+        } else {
+          trySpawn();
+        }
       } catch {
         // not measurable while hidden
       }
@@ -187,6 +212,7 @@ export function WorkspaceTerminal({
 }: WorkspaceTerminalProps) {
   const ptyMode = ptySupported();
   const restoreOn = restoreSessions && ptyMode;
+  const hostOs = detectHostOS();
   const termsRef = useRef(new Map<string, Terminal>());
   const sessionsRef = useRef<TerminalSession[]>([]);
 
@@ -231,6 +257,15 @@ export function WorkspaceTerminal({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeSession?.lines.length]);
+
+  // Focus the prompt input on mount and whenever the active tab/project
+  // changes so the caret is visible before the user types.
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activeId, project.id]);
 
   // On unmount (tab/project switch): with restore on, cache session
   // metadata and leave PTYs running — panes skip ptyClose via keepAlive.
@@ -300,6 +335,7 @@ export function WorkspaceTerminal({
       return;
     }
     setSessions((prev) => prev.map((s) => (s.id === activeSession.id ? { ...s, lines: [] } : s)));
+    requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   const handleCopyOutput = () => {
@@ -558,7 +594,29 @@ export function WorkspaceTerminal({
     }
   };
 
-  const displayCwd = activeSession.cwd ? `${project.slug}/${activeSession.cwd}` : project.slug;
+  const renderPrompt = (relCwd: string, shell: ShellType) => {
+    const pathTail = relCwd ? `${project.slug}/${relCwd}` : project.slug;
+    if (shell === 'pwsh' || hostOs === 'windows') {
+      const fullPath = relCwd ? `${project.path}\\${relCwd.replace(/\//g, '\\')}` : project.path;
+      return (
+        <span className="shrink-0 select-none">
+          <span className="text-[var(--lime)]">PS </span>
+          <span className="text-blue-400">{fullPath}</span>
+          <span className="text-[#8B95A7]">&gt;</span>
+        </span>
+      );
+    }
+    const userHost = hostOs === 'macos' ? 'dev@macbook' : 'dev@linux';
+    const sigil = shell === 'zsh' ? '%' : shell === 'fish' ? '>' : '$';
+    return (
+      <span className="shrink-0 select-none">
+        <span className="text-[var(--lime)]">{userHost}</span>
+        <span className="text-[#8B95A7]">:</span>
+        <span className="text-blue-400">~/{pathTail}</span>
+        <span className="text-[#8B95A7]">{sigil}</span>
+      </span>
+    );
+  };
 
   return (
     <div className="h-full flex flex-col bg-[var(--terminal-bg)] text-[var(--terminal-text)]">
@@ -671,10 +729,9 @@ export function WorkspaceTerminal({
       >
         {activeSession.lines.map((line) => {
           if (line.kind === 'command') {
-            const cwd = line.cwd ? `${project.slug}/${line.cwd}` : project.slug;
             return (
               <div key={line.id} className="flex gap-2">
-                <span className="text-blue-400 shrink-0">{cwd} $</span>
+                {renderPrompt(line.cwd ?? '', activeSession.shell)}
                 <span className="text-[var(--terminal-text)] break-all">{line.text}</span>
               </div>
             );
@@ -694,8 +751,8 @@ export function WorkspaceTerminal({
           );
         })}
 
-        <form onSubmit={handleSubmit} className="flex items-center gap-2 pt-1">
-          <span className="text-blue-400 shrink-0">{displayCwd} $</span>
+        <form onSubmit={handleSubmit} className="flex items-center gap-2 pt-1 min-h-[1.5rem]">
+          {renderPrompt(activeSession.cwd, activeSession.shell)}
           <input
             ref={inputRef}
             type="text"
@@ -706,7 +763,7 @@ export function WorkspaceTerminal({
             spellCheck={false}
             autoComplete="off"
             aria-label="Terminal command input"
-            className="flex-1 bg-transparent text-[var(--terminal-text)] focus:outline-none font-mono text-[13px]"
+            className="flex-1 min-w-0 bg-transparent text-[var(--terminal-text)] caret-[var(--lime)] focus:outline-none font-mono text-[13px]"
           />
         </form>
         <div ref={bottomRef} />

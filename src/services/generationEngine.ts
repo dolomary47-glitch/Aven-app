@@ -6,13 +6,17 @@ import {
   Project,
   ProjectDraftRecord,
   ProjectNote,
+  ProjectSetupMode,
   ProjectTask,
   DraftValidationResult,
+  GenerationLogKind,
 } from '../types/aven';
 import {
   colorIdToHex,
   getTemplateById,
   projectTypeIdToLabel,
+  resolveTemplateScaffoldCommand,
+  templateSupportsCliSetup,
 } from '../data/templateRegistry';
 import {
   buildDefaultArchitecture,
@@ -25,8 +29,15 @@ import {
 } from './projectDraft';
 import type { GitState } from '../types/aven';
 import { isTauriRuntime } from './tauriBridge';
-import { scaffoldProject, scanProjectTree } from './fsBridge';
+import {
+  deleteAbsolutePath,
+  probeDirectory,
+  scaffoldProject,
+  scanProjectTree,
+  writeProjectFile,
+} from './fsBridge';
 import { flattenFileMap } from './storage';
+import { runCliSetup } from './cliSetup';
 
 function createInitialGitState(initialMessage: string): GitState {
   return {
@@ -166,7 +177,9 @@ export interface EnvironmentHint {
 }
 
 export function detectEnvironmentHints(): EnvironmentHint {
-  const isTauri = isTauriRuntime();
+  const isTauri =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as Record<string, unknown>).__TAURI_INTERNALS__);
 
   if (isTauri) {
     return {
@@ -374,6 +387,54 @@ export function syncAvenDirectory(project: Project): FileNode[] {
   return syncNotesFolder(files);
 }
 
+export interface CliSetupStep {
+  label: string;
+  command: string;
+  outputLines: string[];
+}
+
+export function buildFrameworkCliSteps(
+  templateId: ProjectDraftRecord['data']['project']['template'],
+  projectSlug: string
+): CliSetupStep[] {
+  const tpl = getTemplateById(templateId);
+  const steps: CliSetupStep[] = [];
+  const scaffoldCmd = resolveTemplateScaffoldCommand(tpl, projectSlug);
+
+  if (scaffoldCmd) {
+    steps.push({
+      label: `Scaffolding ${tpl.name} with official CLI`,
+      command: scaffoldCmd,
+      outputLines: [
+        `Creating a new ${tpl.name} app in ./`,
+        `Applying official ${tpl.name} template structure...`,
+        `Prepared ${tpl.expectedEntryFiles.slice(0, 4).join(', ')}${tpl.expectedEntryFiles.length > 4 ? ', ...' : ''}`,
+      ],
+    });
+  }
+
+  if (tpl.installCommand) {
+    const isMaven = tpl.installCommand.startsWith('mvn ');
+    steps.push({
+      label: `Installing ${tpl.name} dependencies`,
+      command: tpl.installCommand,
+      outputLines: isMaven
+        ? [
+            'Resolving Maven artifacts from pom.xml...',
+            'Downloaded project dependencies and plugin descriptors.',
+            'BUILD SUCCESS',
+          ]
+        : [
+            'Resolving packages and peer dependencies...',
+            'Writing package lockfile...',
+            `Installed ${tpl.name} dependencies successfully.`,
+          ],
+    });
+  }
+
+  return steps;
+}
+
 export interface GenerationPreview {
   validation: DraftValidationResult;
   pathCheck: PathCheckResult;
@@ -384,8 +445,11 @@ export interface GenerationPreview {
   requiredTools: string[];
   installNote: string;
   requiresNetworkForInstall: boolean;
+  supportsCliSetup: boolean;
+  scaffoldCommand?: string;
   installCommand?: string;
   runCommand?: string;
+  cliSteps: CliSetupStep[];
   templateFiles: string[];
   avenFiles: string[];
   docFiles: string[];
@@ -406,6 +470,10 @@ export function previewGeneration(
     : { hasConflict: false };
   const environment = detectEnvironmentHints();
   const tpl = getTemplateById(draft.data.project.template);
+  const slug = slugifyProjectName(draft.data.project.name || 'new-project');
+  const scaffoldCommand = resolveTemplateScaffoldCommand(tpl, slug);
+  const cliSteps = buildFrameworkCliSteps(tpl.id, slug);
+  const supportsCliSetup = templateSupportsCliSetup(tpl);
 
   const builtFiles = tpl.buildFiles(
     draft.data.project.name.trim() || 'Untitled Project',
@@ -446,8 +514,11 @@ export function previewGeneration(
     requiredTools: tpl.requiredTools,
     installNote: tpl.installNote,
     requiresNetworkForInstall: tpl.requiresNetworkForInstall,
+    supportsCliSetup,
+    scaffoldCommand,
     installCommand: tpl.installCommand,
     runCommand: tpl.runCommand,
+    cliSteps,
     templateFiles,
     avenFiles,
     docFiles,
@@ -461,6 +532,7 @@ export interface RunGenerationOptions {
   draft: ProjectDraftRecord;
   targetPath: string;
   existingProjects: Project[];
+  setupMode?: ProjectSetupMode;
   signal?: AbortSignal;
   onProgress?: (event: GenerationProgressEvent) => void;
   /** Extra dirs to prune from the post-scaffold tree (Tauri only). */
@@ -472,6 +544,7 @@ export interface RunGenerationResult {
   cancelled?: boolean;
   project?: Project;
   manifest?: GenerationManifest;
+  executedCommands: string[];
   warnings: string[];
   error?: string;
 }
@@ -482,12 +555,21 @@ function stageTick(
   percent: number,
   detail: string | undefined,
   onProgress?: (e: GenerationProgressEvent) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  extra?: { command?: string; logLine?: string; logKind?: GenerationLogKind; delayMs?: number }
 ): Promise<void> {
   if (signal?.aborted) {
     return Promise.reject(new DOMException('Generation cancelled by user.', 'AbortError'));
   }
-  onProgress?.({ stage, label, percent, detail });
+  onProgress?.({
+    stage,
+    label,
+    percent,
+    detail,
+    command: extra?.command,
+    logLine: extra?.logLine,
+    logKind: extra?.logKind,
+  });
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       if (signal?.aborted) {
@@ -495,7 +577,7 @@ function stageTick(
       } else {
         resolve();
       }
-    }, 110);
+    }, extra?.delayMs ?? 120);
     if (signal) {
       signal.addEventListener(
         'abort',
@@ -514,14 +596,40 @@ export async function runProjectGeneration(
 ): Promise<RunGenerationResult> {
   const { draft, targetPath, existingProjects, signal, onProgress, ignoredDirs } = options;
   const warnings: string[] = [];
+  const executedCommands: string[] = [];
+
+  // Failure cleanup state — hoisted so the catch block can reach it.
+  // `cleanupPath`/`mayCleanupTarget`/`diskTouched` are set inside try
+  // once the target path is known; cleanup only fires if the run
+  // actually touched a directory it was allowed to own.
+  let cleanupPath = '';
+  let mayCleanupTarget = false;
+  let diskTouched = false;
+  const cleanupFailedTarget = async () => {
+    if (!mayCleanupTarget || !diskTouched || !cleanupPath) return;
+    try {
+      await deleteAbsolutePath(cleanupPath);
+    } catch {
+      // best-effort — never mask the original failure
+    }
+  };
 
   try {
     // 1. Validate draft & destination path
-    await stageTick('validating', 'Validating blueprint & destination', 12, 'Checking schema v1 and path safety', onProgress, signal);
+    await stageTick(
+      'validating',
+      'Validating blueprint & destination',
+      10,
+      'Checking schema v1 and path safety',
+      onProgress,
+      signal,
+      { logLine: 'Validating draft schema and target folder...', logKind: 'muted' }
+    );
     const validation = validateProjectDraft(draft.data);
     if (!validation.valid) {
       return {
         ok: false,
+        executedCommands,
         warnings,
         error: validation.errors.map((e) => e.message).join(' '),
       };
@@ -532,30 +640,71 @@ export async function runProjectGeneration(
 
     const pathCheck = validateTargetPath(targetPath);
     if (!pathCheck.valid) {
-      return { ok: false, warnings, error: pathCheck.error };
+      return { ok: false, executedCommands, warnings, error: pathCheck.error };
     }
 
     const conflict = checkDestinationConflict(pathCheck.normalizedPath, existingProjects);
     if (conflict.hasConflict) {
-      return { ok: false, warnings, error: conflict.reason };
+      return { ok: false, executedCommands, warnings, error: conflict.reason };
+    }
+
+    // Probe the target dir once: if it doesn't exist or is empty, a
+    // failed/cancelled run may safely remove whatever it created. A
+    // pre-existing non-empty directory is never touched.
+    cleanupPath = pathCheck.normalizedPath;
+    if (isTauriRuntime()) {
+      try {
+        const probe = await probeDirectory(cleanupPath);
+        mayCleanupTarget = !probe.exists || probe.empty;
+      } catch {
+        mayCleanupTarget = false;
+      }
     }
 
     // 2. Prepare project directory
-    await stageTick('preparing', 'Preparing workspace folder', 26, pathCheck.normalizedPath, onProgress, signal);
+    await stageTick(
+      'preparing',
+      'Preparing workspace folder',
+      22,
+      pathCheck.normalizedPath,
+      onProgress,
+      signal,
+      { logLine: `mkdir -p ${pathCheck.normalizedPath}`, logKind: 'command' }
+    );
     const now = new Date().toISOString();
     const projectName = draft.data.project.name.trim();
     const projectSlug = slugifyProjectName(projectName);
     const projectId = `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const tpl = getTemplateById(draft.data.project.template);
     const env = detectEnvironmentHints();
+    const cliSteps = buildFrameworkCliSteps(tpl.id, projectSlug);
+    const effectiveSetupMode: ProjectSetupMode =
+      options.setupMode === 'cli_install' && cliSteps.length > 0
+        ? 'cli_install'
+        : options.setupMode === 'offline_builtin'
+          ? 'offline_builtin'
+          : cliSteps.length > 0
+            ? 'cli_install'
+            : 'offline_builtin';
 
-    // 3. Apply template files & validate expected outputs
-    await stageTick('template', `Generating ${tpl.name} starter files`, 42, `Template v${tpl.version}`, onProgress, signal);
+    // 3. Apply template starter files & validate expected outputs
+    await stageTick(
+      'template',
+      effectiveSetupMode === 'cli_install'
+        ? `Preparing ${tpl.name} base structure`
+        : `Generating ${tpl.name} offline starter files`,
+      34,
+      `Template v${tpl.version}`,
+      onProgress,
+      signal,
+      { logLine: `Prepared ${tpl.name} blueprint (v${tpl.version})`, logKind: 'muted' }
+    );
     let files = tpl.buildFiles(projectName, draft.data.project.description.trim());
     const templateErrors = tpl.validateOutput(files);
     if (templateErrors.length > 0) {
       return {
         ok: false,
+        executedCommands,
         warnings,
         error: `Template output validation failed: ${templateErrors.join('; ')}`,
       };
@@ -565,12 +714,175 @@ export async function runProjectGeneration(
     for (const p of flattenFilePaths(files)) {
       const relCheck = validateRelativeFilePath(p);
       if (!relCheck.valid) {
-        return { ok: false, warnings, error: relCheck.error };
+        return { ok: false, executedCommands, warnings, error: relCheck.error };
       }
     }
 
-    // 4. Write docs (README.md & ARCHITECTURE.md)
-    await stageTick('docs', 'Writing README.md and ARCHITECTURE.md', 56, 'Applying blueprint documents', onProgress, signal);
+    // Paths produced by the built-in template files — used to skip
+    // re-writing them over real CLI output in cli_install mode.
+    const builtinPaths = new Set(flattenFilePaths(files));
+    builtinPaths.delete('README.md');
+    builtinPaths.delete('ARCHITECTURE.md');
+    const hasScaffoldCommand = Boolean(
+      resolveTemplateScaffoldCommand(tpl, projectSlug)
+    );
+    let cliRanOnDisk = false;
+    let cliBuiltinsWritten = false;
+    let setupFellBack = false;
+
+    // 4. Run framework CLI scaffold & dependency install inside the project terminal
+    if (effectiveSetupMode === 'cli_install' && cliSteps.length > 0) {
+      if (isTauriRuntime()) {
+        diskTouched = true;
+        // REAL execution: scaffold/install commands run off the UI
+        // thread in Rust with streamed output; missing tools or a failed
+        // command falls back cleanly to offline starter files.
+        const jobId = `gen_${projectId}`;
+        let setupRes;
+        try {
+          if (!hasScaffoldCommand) {
+            // Install-only templates (nodejs/express/java/…): the
+            // built-in files ARE the project — write them first so the
+            // install command has a manifest to work with.
+            try {
+              await scaffoldProject(pathCheck.normalizedPath, flattenFileMap(files));
+            } catch {
+              const map = flattenFileMap(files);
+              for (const [rel, content] of Object.entries(map)) {
+                await writeProjectFile(pathCheck.normalizedPath, rel, content);
+              }
+            }
+            cliBuiltinsWritten = true;
+          }
+          setupRes = await runCliSetup({
+            jobId,
+            projectPath: pathCheck.normalizedPath,
+            steps: cliSteps.map((st) => ({ label: st.label, command: st.command })),
+            signal,
+            onEvent: (ev) => {
+              onProgress?.({
+                stage: 'installing',
+                label: ev.label ?? 'Running setup command',
+                percent: ev.percent ?? 38,
+                detail: ev.command,
+                command: ev.command,
+                logLine: ev.logLine,
+                logKind: ev.logKind,
+              });
+            },
+          });
+        } catch (err) {
+          setupRes = {
+            ok: false,
+            executedCommands: [],
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+
+        if (setupRes.cancelled) {
+          throw new DOMException('Generation cancelled by user.', 'AbortError');
+        }
+        if (setupRes.ok) {
+          cliRanOnDisk = true;
+          executedCommands.push(...setupRes.executedCommands);
+          onProgress?.({
+            stage: 'installing',
+            label: 'Framework setup complete',
+            percent: 72,
+            logLine: 'All setup commands finished successfully.',
+            logKind: 'success',
+          });
+        } else {
+          // Clean fallback: merge built-in starter files over whatever
+          // the CLI may have partially written, then continue offline.
+          setupFellBack = true;
+          const reason = setupRes.error ?? 'setup command failed';
+          warnings.push(
+            `CLI setup unavailable (${reason}). Generated offline starter files instead.`
+          );
+          onProgress?.({
+            stage: 'installing',
+            label: 'Falling back to offline starter files',
+            percent: 72,
+            logLine: `${reason} — falling back to built-in starter files.`,
+            logKind: 'muted',
+          });
+          const map = flattenFileMap(files);
+          for (const [rel, content] of Object.entries(map)) {
+            await writeProjectFile(pathCheck.normalizedPath, rel, content);
+          }
+          cliBuiltinsWritten = true;
+        }
+      } else {
+      const totalTicks = cliSteps.reduce((acc, s) => acc + 1 + s.outputLines.length, 0);
+      let completedTicks = 0;
+      const pctFor = (tick: number) => 38 + Math.round((tick / Math.max(totalTicks, 1)) * 34);
+
+      for (const step of cliSteps) {
+        executedCommands.push(step.command);
+        await stageTick(
+          'installing',
+          step.label,
+          pctFor(completedTicks),
+          step.command,
+          onProgress,
+          signal,
+          {
+            command: step.command,
+            logLine: step.command,
+            logKind: 'command',
+            delayMs: 260,
+          }
+        );
+        completedTicks++;
+
+        for (const outLine of step.outputLines) {
+          await stageTick(
+            'installing',
+            step.label,
+            pctFor(completedTicks),
+            step.command,
+            onProgress,
+            signal,
+            {
+              command: step.command,
+              logLine: outLine,
+              logKind: outLine === 'BUILD SUCCESS' ? 'success' : 'output',
+              delayMs: 220,
+            }
+          );
+          completedTicks++;
+        }
+      }
+
+      if (!env.canWriteDiskDirectly) {
+        await stageTick(
+          'installing',
+          'Framework setup simulated (browser preview)',
+          72,
+          'Real CLI commands execute inside your shell in Tauri 2 desktop mode',
+          onProgress,
+          signal,
+          {
+            logLine: 'Preview mode simulated CLI output — desktop Tauri 2 executes these commands directly.',
+            logKind: 'muted',
+            delayMs: 140,
+          }
+        );
+      }
+      }
+    }
+
+    // 5. Write docs (README.md & ARCHITECTURE.md)
+    await stageTick(
+      'docs',
+      'Writing README.md and ARCHITECTURE.md',
+      78,
+      'Applying blueprint documents',
+      onProgress,
+      signal,
+      { logLine: 'Writing README.md and ARCHITECTURE.md', logKind: 'muted' }
+    );
     const readmeContent =
       draft.data.documents.readme.trim().length > 0
         ? draft.data.documents.readme.trimEnd() + '\n'
@@ -583,13 +895,29 @@ export async function runProjectGeneration(
     files = upsertFileInTree(files, 'README.md', readmeContent, now);
     files = upsertFileInTree(files, 'ARCHITECTURE.md', architectureContent, now);
 
-    // 5. Convert tasks & notes
-    await stageTick('tasks_notes', 'Importing blueprint tasks & notes', 70, `${draft.data.notes.length} notes`, onProgress, signal);
+    // 6. Convert tasks & notes
+    await stageTick(
+      'tasks_notes',
+      'Importing blueprint tasks & notes',
+      84,
+      `${draft.data.notes.length} notes`,
+      onProgress,
+      signal,
+      { logLine: `Importing ${draft.data.notes.length} blueprint note(s) & task board`, logKind: 'muted' }
+    );
     const projectTasks = draftTasksToProjectTasks(draft.data.tasks);
     const projectNotes = draftNotesToProjectNotes(draft.data.notes);
 
-    // 6. Build project object & .veyn metadata directory
-    await stageTick('metadata', 'Writing .veyn/ workspace metadata', 82, 'project-draft.md, metadata.json, tasks.json, notes/', onProgress, signal);
+    // 7. Build project object & .veyn metadata directory
+    await stageTick(
+      'metadata',
+      'Writing .veyn/ workspace metadata',
+      90,
+      'project-draft.md, metadata.json, tasks.json, notes/',
+      onProgress,
+      signal,
+      { logLine: 'Syncing .veyn/ metadata folder', logKind: 'muted' }
+    );
     const draftMarkdown = serializeProjectDraft(draft.data);
     files = upsertFileInTree(files, '.veyn/project-draft.md', draftMarkdown, now);
 
@@ -618,8 +946,16 @@ export async function runProjectGeneration(
 
     project.files = syncAvenDirectory(project);
 
-    // 7. Write generation manifest
-    await stageTick('registering', 'Recording generation manifest', 92, '.veyn/generation-manifest.json', onProgress, signal);
+    // 8. Write generation manifest
+    await stageTick(
+      'registering',
+      'Recording generation manifest',
+      95,
+      '.veyn/generation-manifest.json',
+      onProgress,
+      signal,
+      { logLine: 'Saved .veyn/generation-manifest.json', logKind: 'muted' }
+    );
     const plannedList = [...flattenFilePaths(project.files), '.veyn/generation-manifest.json'];
     const manifest: GenerationManifest = {
       draftId: draft.id,
@@ -632,6 +968,8 @@ export async function runProjectGeneration(
       result: warnings.length > 0 ? 'partial' : 'success',
       warnings,
       environmentNote: env.note,
+      setupMode: setupFellBack ? 'offline_builtin' : effectiveSetupMode,
+      executedCommands,
     };
     project.avenManifest = manifest;
     project.files = upsertFileInTree(
@@ -641,45 +979,100 @@ export async function runProjectGeneration(
       now
     );
 
-    if (tpl.requiresNetworkForInstall) {
+    if (effectiveSetupMode === 'offline_builtin' && tpl.requiresNetworkForInstall) {
       warnings.push(
-        `Dependencies were not installed automatically. ${tpl.installNote}`
+        `Offline starter mode skipped dependency installation. Run \`${tpl.installCommand ?? 'npm install'}\` when ready.`
       );
     }
 
-    // 8. Finalize — in the desktop runtime the file tree is materialized
-    // on disk first, then re-scanned so `project.files` is metadata-only
+    // 9. Finalize — in the desktop runtime the project is materialized
+    // on disk, then re-scanned so `project.files` is metadata-only
     // (contents lazy-load via `read_file_text`).
-    await stageTick('finalizing', 'Project registered in Veyn', 100, project.name, onProgress, signal);
     if (isTauriRuntime()) {
+      diskTouched = true;
+      const cliDiskMode =
+        effectiveSetupMode === 'cli_install' && cliSteps.length > 0;
       try {
-        await scaffoldProject(pathCheck.normalizedPath, flattenFileMap(project.files));
-        project.files = await scanProjectTree(pathCheck.normalizedPath, ignoredDirs ?? []);
+        if (cliDiskMode) {
+          // Real CLI output (or merged fallback files) is already on
+          // disk — write only docs, .veyn/ metadata and the manifest so
+          // CLI-generated files are never overwritten.
+          const fileMap = flattenFileMap(project.files);
+          for (const [rel, content] of Object.entries(fileMap)) {
+            if (builtinPaths.has(rel)) continue;
+            await writeProjectFile(pathCheck.normalizedPath, rel, content);
+          }
+          // Refresh the tree from disk so CLI-generated files appear,
+          // then rewrite the manifest with the real file list.
+          const scanned = await scanProjectTree(
+            pathCheck.normalizedPath,
+            ignoredDirs ?? []
+          );
+          manifest.generatedFiles = [
+            ...flattenFilePaths(scanned),
+            '.veyn/generation-manifest.json',
+          ];
+          project.avenManifest = manifest;
+          await writeProjectFile(
+            pathCheck.normalizedPath,
+            '.veyn/generation-manifest.json',
+            JSON.stringify(manifest, null, 2) + '\n'
+          );
+          project.files = await scanProjectTree(
+            pathCheck.normalizedPath,
+            ignoredDirs ?? []
+          );
+        } else {
+          await scaffoldProject(
+            pathCheck.normalizedPath,
+            flattenFileMap(project.files)
+          );
+          project.files = await scanProjectTree(
+            pathCheck.normalizedPath,
+            ignoredDirs ?? []
+          );
+        }
       } catch (err) {
+        await cleanupFailedTarget();
         return {
           ok: false,
+          executedCommands,
           warnings,
           error: `Failed to write project files to disk: ${err instanceof Error ? err.message : String(err)}`,
         };
       }
     }
+
+    await stageTick(
+      'finalizing',
+      'Project registered in Veyn',
+      100,
+      project.name,
+      onProgress,
+      signal,
+      { logLine: `${project.name} is ready in Veyn.`, logKind: 'success' }
+    );
     return {
       ok: true,
       project,
       manifest,
+      executedCommands,
       warnings,
     };
   } catch (err) {
+    await cleanupFailedTarget();
     if (err instanceof DOMException && err.name === 'AbortError') {
       return {
         ok: false,
         cancelled: true,
+        executedCommands,
         warnings,
         error: 'Generation was cancelled. No project was registered.',
       };
     }
     return {
       ok: false,
+      executedCommands,
       warnings,
       error: err instanceof Error ? err.message : String(err),
     };

@@ -676,23 +676,31 @@ export default function App() {
   const handleProjectGenerated = useCallback(
     (draftId: string, project: Project) => {
       const now = new Date().toISOString();
-      setStore((prev) => ({
-        ...prev,
-        projects: [project, ...prev.projects],
-        drafts: prev.drafts.map((d) =>
-          d.id === draftId
-            ? {
-                ...d,
-                status: 'generated',
-                generatedProjectId: project.id,
-                targetPath: project.path,
-                generatedAt: now,
-                lastError: undefined,
-                updatedAt: now,
-              }
-            : d
-        ),
-      }));
+      setStore((prev) => {
+        // Dedupe by id or normalized path — a repeated onGenerated
+        // callback must never insert a duplicate project record.
+        const norm = (p: string) => p.trim().replace(/[\\/]+$/, '').toLowerCase();
+        const exists = prev.projects.some(
+          (p) => p.id === project.id || norm(p.path) === norm(project.path)
+        );
+        return {
+          ...prev,
+          projects: exists ? prev.projects : [project, ...prev.projects],
+          drafts: prev.drafts.map((d) =>
+            d.id === draftId
+              ? {
+                  ...d,
+                  status: 'generated',
+                  generatedProjectId: project.id,
+                  targetPath: project.path,
+                  generatedAt: now,
+                  lastError: undefined,
+                  updatedAt: now,
+                }
+              : d
+          ),
+        };
+      });
       logActivity({
         projectId: project.id,
         projectName: project.name,
@@ -752,7 +760,11 @@ export default function App() {
         // tree scanned back from the real directory.
         void (async () => {
           try {
-            await scaffoldProject(project.path, flattenFileMap(project.files));
+            // cli_install mode already wrote the project to disk inside
+            // the modal — only offline/browser projects need scaffolding.
+            if (!project.diskMaterialized) {
+              await scaffoldProject(project.path, flattenFileMap(project.files));
+            }
             const scanned = await scanProjectTree(project.path, store.settings.ignoredDirs);
             const diskProject: Project = await materializeInitialGit({
               ...project,
@@ -2266,6 +2278,7 @@ export default function App() {
         open={showCreateModal}
         defaultProjectDir={store.settings.defaultProjectDir}
         effectiveOs={effectiveOs}
+        ignoredDirs={store.settings.ignoredDirs}
         onClose={() => setShowCreateModal(false)}
         onCreate={handleCreateProject}
       />

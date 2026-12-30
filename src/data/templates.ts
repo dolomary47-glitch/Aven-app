@@ -10,5 +10,7 @@ export {
   normalizeTemplateId,
   projectTypeIdToLabel,
   projectTypeLabelToId,
+  resolveTemplateScaffoldCommand,
+  templateSupportsCliSetup,
 } from './templateRegistry';
 export type { ProjectColorMeta, ProjectTemplate, ProjectTypeMeta } from './templateRegistry';

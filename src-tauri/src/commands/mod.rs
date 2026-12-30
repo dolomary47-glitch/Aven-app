@@ -7,6 +7,7 @@ pub mod editors;
 pub mod fs;
 pub mod git;
 pub mod media;
+pub mod setup;
 pub mod store;
 pub mod system;
 pub mod terminal;

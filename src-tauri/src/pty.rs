@@ -13,7 +13,6 @@ use serde_json::json;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 /// One live PTY: writer for `pty_write`, master for `pty_resize`, child
@@ -84,8 +83,6 @@ fn resolve_shell(preference: &str) -> Result<String, AvenError> {
 }
 
 const READ_BUF: usize = 8 * 1024;
-const FLUSH_BYTES: usize = 32 * 1024;
-const FLUSH_INTERVAL: Duration = Duration::from_millis(12);
 
 /// Spawn a PTY for `session_id` in `cwd` and start the output pump.
 /// Returns the session handle; caller stores it in `AppState::terminals`.
@@ -110,16 +107,35 @@ pub fn spawn_session(
 
     let mut command = CommandBuilder::new(&shell);
     command.cwd(cwd);
-    // Login shell on unix picks up the user's env/aliases; Windows
-    // shells have no `-l` convention worth relying on.
-    #[cfg(unix)]
-    {
-        let name = Path::new(&shell)
-            .file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        if !matches!(name.as_str(), "cmd" | "powershell" | "pwsh") {
+    // Explicit environment so the prompt renders identically regardless
+    // of how the app was launched (dock, .desktop file, ssh -A, …).
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    if let Ok(home) = std::env::var("HOME") {
+        command.env("HOME", home);
+    }
+    if let Ok(user) = std::env::var("USER") {
+        command.env("USER", user);
+    }
+    command.env("SHELL", &shell);
+    // Interactive login shell: `-l` loads profile/rc files (prompt,
+    // aliases), `-i` forces the interactive prompt even if the spawned
+    // process would otherwise detect non-interactive stdin. fish/zsh
+    // accept the same flags; `sh`/dash only knows `-i`.
+    let name = Path::new(&shell)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match name.as_str() {
+        "pwsh" | "powershell" => {
+            command.arg("-NoLogo");
+        }
+        "zsh" | "bash" | "fish" => {
             command.arg("-l");
+            command.arg("-i");
+        }
+        _ => {
+            command.arg("-i");
         }
     }
 
@@ -128,6 +144,16 @@ pub fn spawn_session(
         .spawn_command(command)
         .map_err(|e| AvenError::Internal(format!("failed to spawn shell '{shell}': {e}")))?;
     drop(pair.slave);
+
+    // Re-assert winsize post-spawn — guarantees the shell's idea of the
+    // terminal matches the real layout even if it queried before the
+    // openpty size propagated.
+    let _ = pair.master.resize(PtySize {
+        rows: rows.max(1),
+        cols: cols.max(1),
+        pixel_width: 0,
+        pixel_height: 0,
+    });
 
     let mut reader = pair
         .master
@@ -138,27 +164,26 @@ pub fn spawn_session(
         .take_writer()
         .map_err(|e| AvenError::Internal(format!("failed to take PTY writer: {e}")))?;
 
-    // Output pump: accumulate bytes and flush as base64 on a ~12ms
-    // cadence (or 32KB) so bursts render smoothly without per-byte IPC.
+    // Output pump: raw byte reads (shell prompts have no trailing
+    // newline, so never line-buffer) flushed immediately per chunk —
+    // the first prompt must reach xterm without waiting for a timer.
     let app = app.clone();
     let sid = session_id.to_string();
     std::thread::spawn(move || {
-        let mut pending: Vec<u8> = Vec::with_capacity(FLUSH_BYTES);
         let mut chunk = [0u8; READ_BUF];
-        let mut last_flush = Instant::now();
         loop {
             match reader.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    pending.extend_from_slice(&chunk[..n]);
-                    if pending.len() >= FLUSH_BYTES || last_flush.elapsed() >= FLUSH_INTERVAL {
-                        flush_pty_out(&app, &sid, &mut pending);
-                        last_flush = Instant::now();
-                    }
+                    let encoded =
+                        base64::engine::general_purpose::STANDARD.encode(&chunk[..n]);
+                    let _ = app.emit(
+                        "veyn://pty-out",
+                        json!({ "sessionId": sid, "data": encoded }),
+                    );
                 }
             }
         }
-        flush_pty_out(&app, &sid, &mut pending);
     });
 
     Ok(PtySession {
@@ -166,16 +191,4 @@ pub fn spawn_session(
         master: pair.master,
         child: Mutex::new(child),
     })
-}
-
-fn flush_pty_out(app: &AppHandle, session_id: &str, pending: &mut Vec<u8>) {
-    if pending.is_empty() {
-        return;
-    }
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&pending);
-    pending.clear();
-    let _ = app.emit(
-        "veyn://pty-out",
-        json!({ "sessionId": session_id, "data": encoded }),
-    );
 }

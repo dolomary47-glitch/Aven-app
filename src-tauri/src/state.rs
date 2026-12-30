@@ -53,6 +53,9 @@ pub struct AppState {
     /// registering — the spawn must kill its fresh session instead of
     /// leaving an orphan. Entries are removed on the next spawn attempt.
     pub terminal_tombstones: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// Running framework-CLI setup jobs (project generation / creation),
+    /// keyed by frontend job id — used for cancel/kill.
+    pub setup_jobs: crate::commands::setup::SetupJobs,
     #[allow(dead_code)] // used by event-emitting commands in later phases
     pub app_handle: AppHandle,
 }
@@ -73,6 +76,7 @@ impl AppState {
             watcher: Arc::new(Mutex::new(None)),
             terminals: Arc::new(Mutex::new(HashMap::new())),
             terminal_tombstones: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            setup_jobs: Arc::new(Mutex::new(HashMap::new())),
             app_handle: app.clone(),
         })
     }
@@ -94,6 +98,19 @@ impl AppState {
         if let Ok(mut terms) = self.terminals.lock() {
             for (_, session) in terms.drain() {
                 session.kill();
+            }
+        }
+        // Kill any in-flight CLI setup jobs.
+        if let Ok(mut jobs) = self.setup_jobs.lock() {
+            for (_, job) in jobs.drain() {
+                job.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                let pid = job.pid.load(std::sync::atomic::Ordering::SeqCst);
+                if pid > 0 {
+                    #[cfg(unix)]
+                    unsafe {
+                        libc::kill(-pid, libc::SIGKILL);
+                    }
+                }
             }
         }
         // Phase 1 store: SQLite checkpoint/flush lands here.

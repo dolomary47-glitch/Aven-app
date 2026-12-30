@@ -302,6 +302,27 @@ pub async fn reveal_in_file_manager(abs_path: AbsPath) -> Result<(), AvenError> 
     run_fs(move || fsops::reveal_in_file_manager(Path::new(&abs_path.path))).await
 }
 
+/// Report whether an absolute path exists and whether it is an empty
+/// directory. Used by generation flows to decide if a failed run may
+/// safely remove the directory it was about to create.
+#[tauri::command]
+pub async fn probe_directory(abs_path: AbsPath) -> Result<Value, AvenError> {
+    run_fs(move || {
+        let path = PathBuf::from(&abs_path.path);
+        if !path.exists() {
+            return Ok(json!({ "exists": false, "empty": true }));
+        }
+        if !path.is_dir() {
+            return Ok(json!({ "exists": true, "empty": false, "isDir": false }));
+        }
+        let empty = std::fs::read_dir(&path)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false);
+        Ok(json!({ "exists": true, "empty": empty, "isDir": true }))
+    })
+    .await
+}
+
 /// Permanently delete an absolute path (project "Delete files" flow).
 /// Refuses filesystem roots, the home directory, and the Veyn data dir.
 #[tauri::command]

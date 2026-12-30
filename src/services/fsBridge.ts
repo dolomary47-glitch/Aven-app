@@ -170,6 +170,18 @@ export async function deleteAbsolutePath(path: string): Promise<void> {
   await invokeAven('delete_absolute_path', { absPath: { path } });
 }
 
+export interface DirProbe {
+  exists: boolean;
+  empty: boolean;
+  isDir?: boolean;
+}
+
+/** Check whether an absolute path exists and is an empty directory —
+ *  used to decide if a failed generation may remove its target dir. */
+export async function probeDirectory(path: string): Promise<DirProbe> {
+  return invokeAven<DirProbe>('probe_directory', { absPath: { path } });
+}
+
 export async function watchProject(
   rootPath: string,
   ignoredDirs: string[] = [],

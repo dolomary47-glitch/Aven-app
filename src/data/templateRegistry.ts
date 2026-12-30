@@ -85,6 +85,7 @@ export interface ProjectTemplate {
   generationStrategy: GenerationStrategy;
   requiresInstall: boolean;
   requiresNetworkForInstall: boolean;
+  scaffoldCommand?: string;
   installCommand?: string;
   runCommand?: string;
   installNote: string;
@@ -220,9 +221,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     generationStrategy: 'builtin_with_optional_install',
     requiresInstall: true,
     requiresNetworkForInstall: true,
+    scaffoldCommand: 'npx create-next-app@latest ./ --ts --tailwind --eslint --app --src-dir --import-alias "@/*" --skip-install --yes',
     installCommand: 'npm install',
     runCommand: 'npm run dev',
-    installNote: 'Built-in starter files are created locally. Installing dependencies requires npm and internet access.',
+    installNote: 'Runs create-next-app and installs dependencies via your shell when online, or falls back to built-in offline starter files.',
     expectedEntryFiles: ['package.json', 'next.config.ts', 'tsconfig.json', 'src/app/layout.tsx', 'src/app/page.tsx'],
     buildFiles: (name, description) => {
       const now = new Date().toISOString();
@@ -328,9 +330,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     generationStrategy: 'builtin_with_optional_install',
     requiresInstall: true,
     requiresNetworkForInstall: true,
+    scaffoldCommand: 'npm create vite@latest ./ -- --template react-ts',
     installCommand: 'npm install',
     runCommand: 'npm run dev',
-    installNote: 'Creates all Vite/React config and source files locally. Run npm install (requires internet) to fetch packages.',
+    installNote: 'Runs create-vite (react-ts) and npm install when online, or generates built-in starter files offline.',
     expectedEntryFiles: ['package.json', 'vite.config.ts', 'tsconfig.json', 'index.html', 'src/main.tsx', 'src/App.tsx'],
     buildFiles: (name, description) => {
       const now = new Date().toISOString();
@@ -437,9 +440,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     generationStrategy: 'builtin_with_optional_install',
     requiresInstall: true,
     requiresNetworkForInstall: true,
+    scaffoldCommand: 'npx create-expo-app@latest ./ --template blank-typescript --no-install',
     installCommand: 'npm install',
     runCommand: 'npx expo start',
-    installNote: 'Creates app.json, package.json, and Expo Router screen locally. Requires npm and internet access to install.',
+    installNote: 'Runs create-expo-app and installs packages via npm when online, or generates built-in Expo Router starter files offline.',
     expectedEntryFiles: ['package.json', 'app.json', 'tsconfig.json', 'app/_layout.tsx', 'app/index.tsx'],
     buildFiles: (name, description) => {
       const now = new Date().toISOString();
@@ -609,8 +613,9 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     generationStrategy: 'builtin_files',
     requiresInstall: false,
     requiresNetworkForInstall: false,
+    scaffoldCommand: 'python3 -m venv .venv',
     runCommand: 'python3 src/main.py',
-    installNote: 'Runs with Python standard library out of the box. Create a virtual environment before adding PyPI packages.',
+    installNote: 'Runs with Python standard library out of the box. CLI setup creates an isolated .venv virtual environment.',
     expectedEntryFiles: ['pyproject.toml', 'src/main.py'],
     buildFiles: (name, description) => {
       const now = new Date().toISOString();
@@ -663,9 +668,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     generationStrategy: 'builtin_with_optional_install',
     requiresInstall: true,
     requiresNetworkForInstall: true,
+    scaffoldCommand: 'npm create astro@latest ./ -- --template minimal --no-install --no-git --yes',
     installCommand: 'npm install',
     runCommand: 'npm run dev',
-    installNote: 'Generates Astro config, layout, and index page locally. Run npm install (requires internet) to install Astro.',
+    installNote: 'Runs create-astro and npm install when online, or creates built-in Astro starter files offline.',
     expectedEntryFiles: ['package.json', 'astro.config.mjs', 'src/pages/index.astro'],
     buildFiles: (name, description) => {
       const now = new Date().toISOString();
@@ -741,9 +747,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     generationStrategy: 'builtin_with_optional_install',
     requiresInstall: true,
     requiresNetworkForInstall: true,
+    scaffoldCommand: 'npm create vue@latest ./ -- --typescript --default',
     installCommand: 'npm install',
     runCommand: 'npm run dev',
-    installNote: 'Creates Vue 3 SFC entry files locally. Run npm install (requires internet) to fetch packages.',
+    installNote: 'Runs create-vue and npm install when online, or generates built-in Vue 3 SFC starter files offline.',
     expectedEntryFiles: ['package.json', 'vite.config.ts', 'index.html', 'src/main.ts', 'src/App.vue'],
     buildFiles: (name, description) => {
       const now = new Date().toISOString();
@@ -821,9 +828,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     generationStrategy: 'builtin_with_optional_install',
     requiresInstall: true,
     requiresNetworkForInstall: true,
+    scaffoldCommand: 'npx @angular/cli@latest new {{slug}} --directory . --standalone --routing --style=css --skip-git --skip-install',
     installCommand: 'npm install',
     runCommand: 'npx ng serve',
-    installNote: 'Creates angular.json, tsconfig.json, and standalone root component. Requires internet access to install @angular packages.',
+    installNote: 'Runs Angular CLI scaffold and npm install when online, or generates built-in standalone component files offline.',
     expectedEntryFiles: ['package.json', 'angular.json', 'src/main.ts', 'src/app/app.component.ts'],
     buildFiles: (name, description) => {
       const now = new Date().toISOString();
@@ -1239,4 +1247,16 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
 
 export function getTemplateById(id: TemplateId): ProjectTemplate {
   return PROJECT_TEMPLATES.find((t) => t.id === id) ?? PROJECT_TEMPLATES[0];
+}
+
+export function resolveTemplateScaffoldCommand(
+  tpl: ProjectTemplate,
+  slug: string
+): string | undefined {
+  if (!tpl.scaffoldCommand) return undefined;
+  return tpl.scaffoldCommand.replace(/\{\{slug\}\}/g, slug || 'my-project');
+}
+
+export function templateSupportsCliSetup(tpl: ProjectTemplate): boolean {
+  return Boolean(tpl.scaffoldCommand || tpl.installCommand);
 }

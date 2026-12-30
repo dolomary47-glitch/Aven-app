@@ -169,6 +169,8 @@ export interface ActivityEvent {
   timestamp: string; // ISO string
 }
 
+export type ProjectSetupMode = 'cli_install' | 'offline_builtin';
+
 export interface GenerationManifest {
   draftId?: string;
   draftSchemaVersion: number;
@@ -180,6 +182,8 @@ export interface GenerationManifest {
   result: 'success' | 'partial';
   warnings: string[];
   environmentNote: string;
+  setupMode?: ProjectSetupMode;
+  executedCommands?: string[];
 }
 
 export interface Project {
@@ -204,6 +208,10 @@ export interface Project {
   notes: ProjectNote[];
   git: GitState;
   originDraftId?: string;
+  /** Desktop only: project files were already written to disk by the
+   * generation pipeline (CLI setup or scaffold fallback) — skip the
+   * frontend scaffold step and rescan instead. */
+  diskMaterialized?: boolean;
   avenManifest?: GenerationManifest;
   archivedFromPath?: string;
   archivedAt?: string;
@@ -289,17 +297,23 @@ export type GenerationStageId =
   | 'validating'
   | 'preparing'
   | 'template'
+  | 'installing'
   | 'metadata'
   | 'tasks_notes'
   | 'docs'
   | 'registering'
   | 'finalizing';
 
+export type GenerationLogKind = 'command' | 'output' | 'success' | 'muted' | 'error';
+
 export interface GenerationProgressEvent {
   stage: GenerationStageId;
   label: string;
   percent: number;
   detail?: string;
+  command?: string;
+  logLine?: string;
+  logKind?: GenerationLogKind;
 }
 
 export type HostOS = 'windows' | 'macos' | 'linux';

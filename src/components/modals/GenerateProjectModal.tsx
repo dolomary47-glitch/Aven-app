@@ -4,20 +4,25 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
   ExternalLink,
   Folder,
   FolderOpen,
   Info,
+  Package,
   Play,
   Terminal,
   X,
 } from 'lucide-react';
 import {
+  GenerationLogKind,
   GenerationProgressEvent,
+  GenerationStageId,
   HostOS,
   Project,
   ProjectDraftRecord,
+  ProjectSetupMode,
 } from '../../types/aven';
 import { joinOsPath } from '../../services/platform';
 import { isTauriRuntime } from '../../services/tauriBridge';
@@ -27,8 +32,36 @@ import {
   runProjectGeneration,
   slugifyProjectName,
 } from '../../services/generationEngine';
+import { getTemplateById, templateSupportsCliSetup } from '../../data/templateRegistry';
 
 type WizardStep = 'location' | 'preview' | 'generating' | 'done';
+
+interface LogEntry {
+  id: number;
+  text: string;
+  kind: GenerationLogKind;
+}
+
+const PROGRESS_STEPS: Array<{ id: string; label: string; stages: GenerationStageId[] }> = [
+  { id: 'validate', label: 'Validate', stages: ['validating', 'preparing'] },
+  { id: 'scaffold', label: 'Scaffold', stages: ['template'] },
+  { id: 'install', label: 'Install', stages: ['installing'] },
+  { id: 'docs', label: 'Docs', stages: ['docs', 'tasks_notes'] },
+  { id: 'metadata', label: 'Metadata', stages: ['metadata', 'registering'] },
+  { id: 'ready', label: 'Ready', stages: ['finalizing'] },
+];
+
+const STAGE_ORDER: Record<GenerationStageId, number> = {
+  validating: 0,
+  preparing: 0,
+  template: 1,
+  installing: 2,
+  docs: 3,
+  tasks_notes: 3,
+  metadata: 4,
+  registering: 4,
+  finalizing: 5,
+};
 
 interface GenerateProjectModalProps {
   open: boolean;
@@ -63,11 +96,30 @@ export function GenerateProjectModal({
 }: GenerateProjectModalProps) {
   const [step, setStep] = useState<WizardStep>('location');
   const [targetPath, setTargetPath] = useState('');
+  const [setupMode, setSetupMode] = useState<ProjectSetupMode>('cli_install');
   const [progress, setProgress] = useState<GenerationProgressEvent | null>(null);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
   const [resultProject, setResultProject] = useState<Project | null>(null);
   const [resultWarnings, setResultWarnings] = useState<string[]>([]);
+  const [executedCommands, setExecutedCommands] = useState<string[]>([]);
   const [resultError, setResultError] = useState<string | null>(null);
+
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
+  const logSeqRef = useRef(0);
+  const logBottomRef = useRef<HTMLDivElement>(null);
+  const lastSessionKeyRef = useRef<string | null>(null);
+
+  // Refs keep initialization strictly keyed to open/draft.id so store updates after
+  // onGenerated() never reset the modal back to step 1 and trigger a duplicate-path error.
+  const draftRef = useRef(draft);
+  const existingProjectsRef = useRef(existingProjects);
+  const defaultProjectDirRef = useRef(defaultProjectDir);
+  const effectiveOsRef = useRef(effectiveOs);
+  draftRef.current = draft;
+  existingProjectsRef.current = existingProjects;
+  defaultProjectDirRef.current = defaultProjectDir;
+  effectiveOsRef.current = effectiveOs;
 
   const handleBrowseTarget = async () => {
     try {
@@ -78,24 +130,56 @@ export function GenerateProjectModal({
     }
   };
 
+  const sessionKey = open && draft ? draft.id : null;
+
   useEffect(() => {
-    if (open && draft) {
-      setStep('location');
-      const slug = slugifyProjectName(draft.data.project.name || 'new-project');
-      const suggested =
-        draft.targetPath && !existingProjects.some((p) => p.path === draft.targetPath)
-          ? draft.targetPath
-          : joinOsPath(defaultProjectDir, slug, effectiveOs);
-      setTargetPath(suggested);
-      setProgress(null);
-      setResultProject(null);
-      setResultWarnings([]);
-      setResultError(null);
+    if (sessionKey === lastSessionKeyRef.current) return;
+    lastSessionKeyRef.current = sessionKey;
+
+    if (!sessionKey) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      inFlightRef.current = false;
+      return;
     }
+
+    const currentDraft = draftRef.current;
+    if (!currentDraft) return;
+
+    const projects = existingProjectsRef.current;
+    const baseDir = defaultProjectDirRef.current;
+    const os = effectiveOsRef.current;
+
+    const slug = slugifyProjectName(currentDraft.data.project.name || 'new-project');
+    const suggested =
+      currentDraft.targetPath && !projects.some((p) => p.path === currentDraft.targetPath)
+        ? currentDraft.targetPath
+        : joinOsPath(baseDir, slug, os);
+    const tpl = getTemplateById(currentDraft.data.project.template);
+
+    setStep('location');
+    setTargetPath(suggested);
+    setSetupMode(templateSupportsCliSetup(tpl) ? 'cli_install' : 'offline_builtin');
+    setProgress(null);
+    setLogs([]);
+    setResultProject(null);
+    setResultWarnings([]);
+    setExecutedCommands([]);
+    setResultError(null);
+    inFlightRef.current = false;
+  }, [sessionKey]);
+
+  useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
-  }, [open, draft, defaultProjectDir, effectiveOs, existingProjects]);
+  }, []);
+
+  useEffect(() => {
+    if (step === 'generating') {
+      logBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [logs.length, step]);
 
   const preview = useMemo(() => {
     if (!draft) return null;
@@ -104,40 +188,80 @@ export function GenerateProjectModal({
 
   if (!open || !draft || !preview) return null;
 
+  const effectiveSetupMode: ProjectSetupMode = preview.supportsCliSetup
+    ? setupMode
+    : 'offline_builtin';
+
   const handleStartGeneration = async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+
     setStep('generating');
     setResultError(null);
+    setResultWarnings([]);
+    setExecutedCommands([]);
+    setLogs([]);
+    setProgress({
+      stage: 'validating',
+      label: 'Validating blueprint & destination',
+      percent: 5,
+    });
+
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const res = await runProjectGeneration({
-      draft,
-      targetPath,
-      existingProjects,
-      signal: controller.signal,
-      onProgress: (ev) => setProgress(ev),
-      ignoredDirs,
-    });
+    try {
+      const res = await runProjectGeneration({
+        draft,
+        targetPath,
+        existingProjects,
+        setupMode: effectiveSetupMode,
+        signal: controller.signal,
+        ignoredDirs,
+        onProgress: (ev) => {
+          setProgress(ev);
+          if (ev.logLine) {
+            const id = ++logSeqRef.current;
+            setLogs((prev) => [
+              ...prev,
+              { id, text: ev.logLine!, kind: ev.logKind ?? 'output' },
+            ]);
+          }
+        },
+      });
 
-    if (res.ok && res.project) {
-      setResultProject(res.project);
-      setResultWarnings(res.warnings);
-      onGenerated(draft.id, res.project);
-      setStep('done');
-    } else if (res.cancelled) {
-      setResultError(res.error ?? 'Generation cancelled.');
-      setStep('preview');
-    } else {
-      const msg = res.error ?? 'Project generation failed.';
-      setResultError(msg);
-      onGenerationFailed(draft.id, msg);
-      setStep('done');
+      if (res.ok && res.project) {
+        setResultProject(res.project);
+        setResultWarnings(res.warnings);
+        setExecutedCommands(res.executedCommands);
+        setStep('done');
+        onGenerated(draft.id, res.project);
+      } else if (res.cancelled) {
+        setResultError(res.error ?? 'Generation cancelled.');
+        setStep('preview');
+      } else {
+        const msg = res.error ?? 'Project generation failed.';
+        setResultError(msg);
+        setStep('done');
+        onGenerationFailed(draft.id, msg);
+      }
+    } finally {
+      inFlightRef.current = false;
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
     }
   };
 
   const handleCancelGeneration = () => {
     abortRef.current?.abort();
   };
+
+  const activeStageIndex = progress ? (STAGE_ORDER[progress.stage] ?? 0) : 0;
+  const visibleProgressSteps =
+    effectiveSetupMode === 'cli_install' && preview.supportsCliSetup
+      ? PROGRESS_STEPS
+      : PROGRESS_STEPS.filter((s) => s.id !== 'install');
 
   return (
     <div
@@ -158,7 +282,7 @@ export function GenerateProjectModal({
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
               {step === 'location' && 'Step 1 of 3 · Validate blueprint & destination'}
-              {step === 'preview' && 'Step 2 of 3 · Preview output & confirm'}
+              {step === 'preview' && 'Step 2 of 3 · Preview output & framework setup'}
               {step === 'generating' && 'Generating project workspace…'}
               {step === 'done' && (resultProject ? 'Project ready in Veyn' : 'Generation did not complete')}
             </p>
@@ -285,12 +409,63 @@ export function GenerateProjectModal({
                 </div>
               </dl>
 
+              {preview.supportsCliSetup && (
+                <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                      <Package className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                      Setup mode
+                    </div>
+                    <div className="inline-flex rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setSetupMode('cli_install')}
+                        className={`px-2.5 py-1 rounded-[10px] font-medium transition-colors ${
+                          effectiveSetupMode === 'cli_install'
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        CLI Setup & Install
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSetupMode('offline_builtin')}
+                        className={`px-2.5 py-1 rounded-[10px] font-medium transition-colors ${
+                          effectiveSetupMode === 'offline_builtin'
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        Offline Starter Files
+                      </button>
+                    </div>
+                  </div>
+
+                  {effectiveSetupMode === 'cli_install' ? (
+                    <div className="rounded-xl bg-[var(--terminal-bg)] border border-[var(--terminal-border)] px-3.5 py-2.5 font-mono text-[11px] text-[var(--terminal-text)] space-y-1.5 overflow-x-auto">
+                      {preview.cliSteps.map((cliStep, i) => (
+                        <div key={i} className="flex items-start gap-2 whitespace-pre">
+                          <span className="text-[var(--lime)] shrink-0">$</span>
+                          <span className="text-[var(--terminal-text)]">{cliStep.command}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                      Creates built-in starter files immediately with no network or CLI commands.
+                      {preview.installCommand ? ` You can run \`${preview.installCommand}\` later inside the project terminal.` : ''}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-1.5">
                   <div className="font-semibold text-[var(--text-primary)]">
                     Template & Doc Files ({preview.templateFiles.length + preview.docFiles.length})
                   </div>
-                  <ul className="font-mono text-[11px] text-[var(--text-muted)] space-y-0.5 max-h-40 overflow-y-auto">
+                  <ul className="font-mono text-[11px] text-[var(--text-muted)] space-y-0.5 max-h-36 overflow-y-auto">
                     {preview.docFiles.map((f) => (
                       <li key={f}>{f}</li>
                     ))}
@@ -304,7 +479,7 @@ export function GenerateProjectModal({
                   <div className="font-semibold text-[var(--text-primary)]">
                     Veyn Metadata ({preview.avenFiles.length})
                   </div>
-                  <ul className="font-mono text-[11px] text-[var(--text-muted)] space-y-0.5 max-h-40 overflow-y-auto">
+                  <ul className="font-mono text-[11px] text-[var(--text-muted)] space-y-0.5 max-h-36 overflow-y-auto">
                     {preview.avenFiles.map((f) => (
                       <li key={f}>{f}</li>
                     ))}
@@ -317,7 +492,6 @@ export function GenerateProjectModal({
                 {preview.requiredTools.length > 0 && (
                   <div className="text-[11px] text-[var(--text-muted)]">
                     Required tools: {preview.requiredTools.join(', ')}
-                    {preview.installCommand ? ` · Install: \`${preview.installCommand}\`` : ''}
                   </div>
                 )}
               </div>
@@ -325,7 +499,32 @@ export function GenerateProjectModal({
           )}
 
           {step === 'generating' && (
-            <div className="py-8 space-y-5">
+            <div className="py-2 space-y-4">
+              {/* Stage stepper */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {visibleProgressSteps.map((s) => {
+                  const stageIdx = STAGE_ORDER[s.stages[0]];
+                  const isDone = stageIdx < activeStageIndex || (progress?.percent ?? 0) >= 100;
+                  const isCurrent = !isDone && stageIdx === activeStageIndex;
+                  return (
+                    <div
+                      key={s.id}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                        isDone
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                          : isCurrent
+                            ? 'bg-[var(--lime)] text-[var(--lime-ink)]'
+                            : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {isDone && <Check className="h-3 w-3" />}
+                      {s.label}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Active stage label & progress bar */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-[var(--text-primary)]">
@@ -337,17 +536,66 @@ export function GenerateProjectModal({
                 </div>
                 <div className="h-2 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
                   <div
-                    className="h-full bg-[var(--lime)] transition-all duration-150"
+                    className="h-full bg-[var(--lime)] transition-all duration-200 ease-out"
                     style={{ width: `${progress?.percent ?? 5}%` }}
                   />
                 </div>
-                {progress?.detail && (
-                  <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
-                    {progress.detail}
-                  </p>
+                {progress?.command ? (
+                  <div className="flex items-center gap-2 text-[11px] font-mono text-[var(--text-secondary)] truncate">
+                    <span className="text-[var(--lime)] shrink-0">$</span>
+                    <span className="truncate">{progress.command}</span>
+                  </div>
+                ) : (
+                  progress?.detail && (
+                    <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
+                      {progress.detail}
+                    </p>
+                  )
                 )}
               </div>
-              <div className="flex justify-center">
+
+              {/* Live streaming setup console */}
+              <div className="rounded-2xl overflow-hidden border border-[var(--terminal-border)] bg-[var(--terminal-bg)]">
+                <div className="h-8 px-3.5 flex items-center justify-between bg-[var(--terminal-header)] border-b border-[var(--terminal-border)] text-[11px] font-mono text-[#8B95A7]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Terminal className="h-3 w-3" />
+                    Setup Output
+                  </span>
+                  <span>
+                    {effectiveSetupMode === 'cli_install' && preview.supportsCliSetup
+                      ? 'CLI Install'
+                      : 'Starter Files'}
+                  </span>
+                </div>
+                <div className="h-44 overflow-y-auto px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed space-y-1">
+                  {logs.map((entry) => {
+                    if (entry.kind === 'command') {
+                      return (
+                        <div key={entry.id} className="flex items-start gap-2">
+                          <span className="text-[var(--lime)] shrink-0">$</span>
+                          <span className="text-[var(--terminal-text)] break-all">{entry.text}</span>
+                        </div>
+                      );
+                    }
+                    const colorClass =
+                      entry.kind === 'success'
+                        ? 'text-emerald-400'
+                        : entry.kind === 'error'
+                          ? 'text-red-400'
+                          : entry.kind === 'muted'
+                            ? 'text-[#7C8698]'
+                            : 'text-[#D6DCE6]';
+                    return (
+                      <div key={entry.id} className={`break-words ${colorClass}`}>
+                        {entry.text}
+                      </div>
+                    );
+                  })}
+                  <div ref={logBottomRef} />
+                </div>
+              </div>
+
+              <div className="flex justify-center pt-1">
                 <button
                   type="button"
                   onClick={handleCancelGeneration}
@@ -374,6 +622,23 @@ export function GenerateProjectModal({
                       </p>
                     </div>
                   </div>
+
+                  {executedCommands.length > 0 && (
+                    <div className="rounded-2xl border border-[var(--terminal-border)] bg-[var(--terminal-bg)] px-3.5 py-3 space-y-1.5">
+                      <div className="text-[11px] font-medium text-[#8B95A7] flex items-center gap-1.5">
+                        <Terminal className="h-3 w-3" />
+                        Setup commands executed ({executedCommands.length})
+                      </div>
+                      <div className="font-mono text-[11px] text-[var(--terminal-text)] space-y-1 overflow-x-auto">
+                        {executedCommands.map((cmd, idx) => (
+                          <div key={idx} className="flex items-start gap-2 whitespace-pre">
+                            <span className="text-emerald-400 shrink-0">✓</span>
+                            <span>{cmd}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {resultWarnings.length > 0 && (
                     <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-1">
