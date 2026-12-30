@@ -110,8 +110,13 @@ jobs:
       - name: Collect release assets
         run: |
           mkdir -p release-assets
+          # Installers + updater payloads (.AppImage.tar.gz) + signatures.
+          # Per-runner latest.json (if the bundler emits one) is NOT copied —
+          # the release job generates a single combined manifest instead.
           find src-tauri/target/release/bundle -type f \
-            \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) \
+            \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \
+               -o -name '*.tar.gz' -o -name '*.nsis.zip' -o -name '*.msi.zip' \
+               -o -name '*.sig' \) \
             -exec cp {} release-assets/ \;
           ls -la release-assets/
 
@@ -220,7 +225,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release-assets | Out-Null
-          Get-ChildItem -Recurse src-tauri/target/release/bundle -Include *.exe,*.msi |
+          # Installers + updater payloads (.nsis.zip/.msi.zip/.tar.gz) + .sig files
+          Get-ChildItem -Recurse src-tauri/target/release/bundle -Include `
+            *.exe,*.msi,*.nsis.zip,*.msi.zip,*.tar.gz,*.sig |
             Copy-Item -Destination release-assets/
           Get-ChildItem release-assets
 
@@ -328,6 +335,10 @@ jobs:
           fi
           DMG=$(find "$BUNDLE_DIR" -name '*.dmg' | head -1)
           cp "$DMG" "release-assets/Veyn_${{ needs.validate.outputs.version }}_${{ matrix.target_arch }}.dmg"
+          # Updater payload (.app.tar.gz) + signature live outside bundle/dmg
+          find "src-tauri/target/${{ matrix.target }}/release/bundle" -type f \
+            \( -name '*.app.tar.gz' -o -name '*.tar.gz.sig' -o -name '*.sig' \) \
+            -exec cp {} release-assets/ \;
           ls -la release-assets/
 
       - uses: actions/upload-artifact@v4
@@ -416,6 +427,45 @@ jobs:
             -type f -print0 | sort -z | xargs -0 sha256sum | sed 's|artifacts/||' > artifacts/checksums.txt
           cat artifacts/MANIFEST.txt
 
+      - name: Generate combined latest.json (updater manifest)
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_REF: ${{ github.ref_name }}
+        run: |
+          node -e '
+          const fs = require("fs"), path = require("path");
+          const version = process.env.RELEASE_VERSION, ref = process.env.RELEASE_REF;
+          const repo = "dolomary47-glitch/Veyn-app";
+          // Each runner only produces its own updater payload + .sig —
+          // merge them into the single manifest the updater endpoint serves.
+          const specs = [
+            { key: "linux-x86_64",   dir: "artifacts/linux",       match: (n) => n.endsWith(".AppImage.tar.gz") },
+            { key: "windows-x86_64", dir: "artifacts/windows",     match: (n) => n.endsWith(".nsis.zip") || n.endsWith(".msi.zip") },
+            { key: "darwin-aarch64", dir: "artifacts/macos-arm64", match: (n) => n.endsWith(".app.tar.gz") },
+            { key: "darwin-x86_64",  dir: "artifacts/macos-x86_64", match: (n) => n.endsWith(".app.tar.gz") },
+          ];
+          const platforms = {}, missing = [];
+          for (const s of specs) {
+            if (!fs.existsSync(s.dir)) { missing.push(s.key + ": artifact dir missing"); continue; }
+            const payload = fs.readdirSync(s.dir).find(s.match);
+            if (!payload) { missing.push(s.key + ": no updater payload"); continue; }
+            const sigPath = path.join(s.dir, payload + ".sig");
+            if (!fs.existsSync(sigPath)) { missing.push(s.key + ": missing " + payload + ".sig"); continue; }
+            platforms[s.key] = {
+              url: "https://github.com/" + repo + "/releases/download/" + ref + "/" + encodeURIComponent(payload),
+              signature: fs.readFileSync(sigPath, "utf8").trim(),
+            };
+          }
+          if (Object.keys(platforms).length === 0) {
+            console.log("::warning::No updater payloads/.sig files found — skipping latest.json (TAURI_SIGNING_PRIVATE_KEY likely not configured)");
+            process.exit(0);
+          }
+          const manifest = { version, notes: "Veyn " + version, pub_date: new Date().toISOString(), platforms };
+          fs.writeFileSync("artifacts/latest.json", JSON.stringify(manifest, null, 2) + "\n");
+          console.log(JSON.stringify(manifest, null, 2));
+          if (missing.length) console.log("::warning::Partial updater manifest — missing: " + missing.join("; "));
+          '
+
       - name: Create draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -425,11 +475,17 @@ jobs:
           if [ "${{ needs.validate.outputs.prerelease }}" = "true" ]; then
             PRERELEASE_FLAG="--prerelease"
           fi
+          LATEST_JSON=""
+          if [ -f artifacts/latest.json ]; then
+            LATEST_JSON="artifacts/latest.json"
+          else
+            echo "::warning::latest.json was not generated — updater checks will report 'no update' until a signed release is published"
+          fi
           gh release create "$TAG" \
             --draft \
             --title "Veyn ${{ needs.validate.outputs.version }}" \
-            --notes "Veyn ${{ needs.validate.outputs.version }} — see MANIFEST.txt and checksums.txt for installer details." \
+            --notes "Veyn ${{ needs.validate.outputs.version }} — see MANIFEST.txt and checksums.txt for installer details. IMPORTANT: publish this draft release so /releases/latest/download/latest.json resolves and in-app updates work." \
             $PRERELEASE_FLAG \
             artifacts/linux/* artifacts/windows/* \
             artifacts/macos-arm64/* artifacts/macos-x86_64/* \
-            artifacts/MANIFEST.txt artifacts/checksums.txt
+            artifacts/MANIFEST.txt artifacts/checksums.txt $LATEST_JSON
