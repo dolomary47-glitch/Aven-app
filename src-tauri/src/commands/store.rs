@@ -40,14 +40,20 @@ pub async fn load_workspace_state(state: State<'_, AppState>) -> Result<Value, A
 
 /// Transactional full-store rewrite (the frontend `saveStore` path).
 #[tauri::command]
-pub async fn save_workspace_state(state: State<'_, AppState>, state_json: Value) -> Result<(), AvenError> {
+pub async fn save_workspace_state(
+    state: State<'_, AppState>,
+    state_json: Value,
+) -> Result<(), AvenError> {
     let db = state.db.clone();
     run_db(db, move |c| db::save_state(c, &state_json)).await
 }
 
 /// One-time import of a legacy `localStorage` export.
 #[tauri::command]
-pub async fn import_legacy_store(state: State<'_, AppState>, state_json: Value) -> Result<(), AvenError> {
+pub async fn import_legacy_store(
+    state: State<'_, AppState>,
+    state_json: Value,
+) -> Result<(), AvenError> {
     let db = state.db.clone();
     run_db(db, move |c| db::save_state(c, &state_json)).await
 }
@@ -65,7 +71,10 @@ pub async fn upsert_project(state: State<'_, AppState>, project: Value) -> Resul
 }
 
 #[tauri::command]
-pub async fn delete_project_record(state: State<'_, AppState>, id: String) -> Result<(), AvenError> {
+pub async fn delete_project_record(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), AvenError> {
     let db = state.db.clone();
     run_db(db, move |c| db::delete_project_record(c, &id)).await
 }
@@ -137,7 +146,10 @@ pub async fn set_ui_state(
     sidebar_collapsed: bool,
 ) -> Result<(), AvenError> {
     let db = state.db.clone();
-    run_db(db, move |c| db::set_ui_state(c, &last_section, sidebar_collapsed)).await
+    run_db(db, move |c| {
+        db::set_ui_state(c, &last_section, sidebar_collapsed)
+    })
+    .await
 }
 
 /// Clears all workspace tables in one transaction and deletes stored

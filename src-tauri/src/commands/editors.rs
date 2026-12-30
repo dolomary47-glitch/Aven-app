@@ -162,9 +162,7 @@ fn resolve_editor_target(probe: &EditorProbe) -> Option<String> {
         if looks_like_path(exe) {
             // `.app` bundle root on macOS counts as "exists" for launch
             // via `open`; inner binaries are checked as files.
-            if expanded.extension().and_then(|e| e.to_str()) == Some("app")
-                && expanded.is_dir()
-            {
+            if expanded.extension().and_then(|e| e.to_str()) == Some("app") && expanded.is_dir() {
                 return Some(expanded.display().to_string());
             }
             if is_executable_file(&expanded) || expanded.is_dir() {
@@ -175,7 +173,10 @@ fn resolve_editor_target(probe: &EditorProbe) -> Option<String> {
         }
     }
     let cmd = if probe.command.trim().is_empty() {
-        Path::new(exe).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+        Path::new(exe)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
     } else {
         probe.command.trim().to_string()
     };
@@ -206,19 +207,25 @@ pub async fn detect_installed_editors(
                 s.spawn(move || {
                     let resolved = resolve_editor_target(probe);
                     let detected = resolved.is_some();
-                    results.lock().unwrap_or_else(|e| e.into_inner()).push(
-                        EditorDetection {
+                    results
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(EditorDetection {
                             id: probe.id.clone(),
                             detected,
                             resolved_path: resolved,
-                        },
-                    );
+                        });
                 });
             }
         });
         let mut out = results.into_inner().unwrap_or_else(|e| e.into_inner());
         // Stable order matching the input list.
-        out.sort_by_key(|d| editors.iter().position(|e| e.id == d.id).unwrap_or(usize::MAX));
+        out.sort_by_key(|d| {
+            editors
+                .iter()
+                .position(|e| e.id == d.id)
+                .unwrap_or(usize::MAX)
+        });
         Ok(out)
     })
     .await
@@ -261,7 +268,12 @@ enum TerminalStyle {
 /// Build the argv used to launch `exe` + `args` inside `emulator`.
 /// Pure function — unit-tested for space/special-char safety (argv is
 /// passed verbatim to `Command`, never through a shell).
-fn build_terminal_argv(emulator: &str, style: TerminalStyle, exe: &str, args: &[String]) -> Vec<OsString> {
+fn build_terminal_argv(
+    emulator: &str,
+    style: TerminalStyle,
+    exe: &str,
+    args: &[String],
+) -> Vec<OsString> {
     let mut argv: Vec<OsString> = vec![OsString::from(emulator)];
     match style {
         TerminalStyle::DoubleDash => argv.push("--".into()),
@@ -288,7 +300,10 @@ fn terminal_script_body(cwd: &str, argv: &[OsString]) -> String {
     if !cwd.is_empty() {
         body.push_str(&format!("cd {}\n", shell_quote(cwd)));
     }
-    let parts: Vec<String> = argv.iter().map(|a| shell_quote(&a.to_string_lossy())).collect();
+    let parts: Vec<String> = argv
+        .iter()
+        .map(|a| shell_quote(&a.to_string_lossy()))
+        .collect();
     body.push_str(&format!("exec {}\n", parts.join(" ")));
     body
 }
@@ -304,7 +319,10 @@ enum LaunchPlan {
     MacTerminalScript { script: String },
     /// `open` a `.app` bundle (macOS).
     #[cfg(target_os = "macos")]
-    OpenApp { bundle: String, target: Option<String> },
+    OpenApp {
+        bundle: String,
+        target: Option<String>,
+    },
     /// `flatpak run <app-id> <args>` / `snap run <name> <args>`.
     Packaged { argv: Vec<OsString> },
 }
@@ -324,7 +342,11 @@ fn plan_launch(
 
     // Pseudo-paths from package-manager detection.
     if let Some(rest) = exe.strip_prefix("flatpak:") {
-        let mut argv = vec![OsString::from("flatpak"), OsString::from("run"), OsString::from(rest)];
+        let mut argv = vec![
+            OsString::from("flatpak"),
+            OsString::from("run"),
+            OsString::from(rest),
+        ];
         argv.extend(args.iter().map(OsString::from));
         return Ok(LaunchPlan::Packaged { argv });
     }
@@ -334,7 +356,11 @@ fn plan_launch(
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| probe.command.clone());
-        let mut argv = vec![OsString::from("snap"), OsString::from("run"), OsString::from(name)];
+        let mut argv = vec![
+            OsString::from("snap"),
+            OsString::from("run"),
+            OsString::from(name),
+        ];
         argv.extend(args.iter().map(OsString::from));
         return Ok(LaunchPlan::Packaged { argv });
     }
@@ -411,12 +437,7 @@ fn plan_terminal_launch(
     {
         for (name, style) in linux_terminal_emulators() {
             if let Some(emulator) = find_on_path(name) {
-                let argv = build_terminal_argv(
-                    &emulator.display().to_string(),
-                    *style,
-                    exe,
-                    args,
-                );
+                let argv = build_terminal_argv(&emulator.display().to_string(), *style, exe, args);
                 return Ok(LaunchPlan::Terminal { argv });
             }
         }
@@ -466,8 +487,10 @@ pub async fn launch_editor(
                     return Err(AvenError::Internal("empty terminal argv".into()));
                 }
                 let (prog, rest) = argv.split_first().unwrap();
-                let rest_str: Vec<String> =
-                    rest.iter().map(|a| a.to_string_lossy().to_string()).collect();
+                let rest_str: Vec<String> = rest
+                    .iter()
+                    .map(|a| a.to_string_lossy().to_string())
+                    .collect();
                 spawn_detached(Path::new(prog), &rest_str)?;
                 Ok(json!({ "launched": true, "via": "terminal" }))
             }
@@ -497,8 +520,10 @@ pub async fn launch_editor(
                     return Err(AvenError::Internal("empty packaged argv".into()));
                 }
                 let (prog, rest) = argv.split_first().unwrap();
-                let rest_str: Vec<String> =
-                    rest.iter().map(|a| a.to_string_lossy().to_string()).collect();
+                let rest_str: Vec<String> = rest
+                    .iter()
+                    .map(|a| a.to_string_lossy().to_string())
+                    .collect();
                 spawn_detached(Path::new(prog), &rest_str)?;
                 Ok(json!({ "launched": true, "via": "packaged" }))
             }
@@ -518,9 +543,8 @@ fn spawn_detached(exe: &Path, args: &[String]) -> Result<(), AvenError> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    cmd.spawn().map_err(|e| {
-        AvenError::Path(format!("failed to launch {}: {e}", exe.display()))
-    })?;
+    cmd.spawn()
+        .map_err(|e| AvenError::Path(format!("failed to launch {}: {e}", exe.display())))?;
     Ok(())
 }
 
@@ -638,7 +662,10 @@ mod tests {
         let plan = plan_launch(&p, "flatpak:dev.zed.Zed", Some("/tmp/proj")).unwrap();
         match plan {
             LaunchPlan::Packaged { argv } => {
-                let strs: Vec<String> = argv.iter().map(|a| a.to_string_lossy().to_string()).collect();
+                let strs: Vec<String> = argv
+                    .iter()
+                    .map(|a| a.to_string_lossy().to_string())
+                    .collect();
                 assert_eq!(strs, vec!["flatpak", "run", "dev.zed.Zed", "/tmp/proj"]);
             }
             _ => panic!("expected packaged plan"),
@@ -646,7 +673,10 @@ mod tests {
         let plan2 = plan_launch(&p, "snap:/snap/bin/zed", None).unwrap();
         match plan2 {
             LaunchPlan::Packaged { argv } => {
-                let strs: Vec<String> = argv.iter().map(|a| a.to_string_lossy().to_string()).collect();
+                let strs: Vec<String> = argv
+                    .iter()
+                    .map(|a| a.to_string_lossy().to_string())
+                    .collect();
                 assert_eq!(strs, vec!["snap", "run", "zed"]);
             }
             _ => panic!("expected packaged plan"),

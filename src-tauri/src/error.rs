@@ -83,9 +83,6 @@ impl Serialize for AvenError {
 pub fn path_err(context: impl Into<String>, path: Option<PathBuf>) -> AvenError {
     match path {
         Some(p) => AvenError::Path(format!("{}: {}", context.into(), p.display())),
-        None => AvenError::Path(format!(
-            "{}: OS directory unavailable",
-            context.into()
-        )),
+        None => AvenError::Path(format!("{}: OS directory unavailable", context.into())),
     }
 }

@@ -24,9 +24,10 @@ pub type Db = Arc<Mutex<Connection>>;
 /// Retention cap for the activities feed (oldest rows are trimmed on write).
 const ACTIVITIES_KEEP: i64 = 2000;
 
-const MIGRATIONS: &[(&str, &str)] = &[(
-    "0001_initial_schema",
-    r#"
+const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "0001_initial_schema",
+        r#"
     CREATE TABLE settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         data_json TEXT NOT NULL
@@ -94,10 +95,10 @@ const MIGRATIONS: &[(&str, &str)] = &[(
     CREATE INDEX idx_activities_time ON activities(timestamp DESC);
     CREATE INDEX idx_activities_project ON activities(project_id, timestamp DESC);
     "#,
-),
-(
-    "0002_media_vault",
-    r#"
+    ),
+    (
+        "0002_media_vault",
+        r#"
     CREATE TABLE media (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL DEFAULT '',
@@ -108,7 +109,8 @@ const MIGRATIONS: &[(&str, &str)] = &[(
         created_at TEXT NOT NULL DEFAULT ''
     );
     "#,
-)];
+    ),
+];
 
 /// Opens (creating if needed) the Veyn database at `path`, enables WAL +
 /// foreign keys, and runs pending migrations.
@@ -165,10 +167,7 @@ fn unix_now() -> i64 {
 // ── JSON field helpers (all fallible paths degrade to defaults) ────────
 
 fn jstr(v: &Value, key: &str) -> String {
-    v.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
+    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
 fn jstr_opt(v: &Value, key: &str) -> Option<String> {
@@ -240,10 +239,9 @@ pub fn load_state(conn: &Connection) -> Result<Value, AvenError> {
 
     let mut projects = Vec::new();
     {
-        let mut stmt = conn.prepare("SELECT id, data_json FROM projects ORDER BY created_at ASC")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
+        let mut stmt =
+            conn.prepare("SELECT id, data_json FROM projects ORDER BY created_at ASC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         for row in rows {
             let (pid, raw) = row?;
             let mut project = parse_json(&raw);
@@ -263,7 +261,9 @@ pub fn load_state(conn: &Connection) -> Result<Value, AvenError> {
 
     let mut drafts = Vec::new();
     {
-        let mut stmt = conn.prepare("SELECT data_json FROM drafts ORDER BY COALESCE(updated_at, '') DESC, rowid DESC")?;
+        let mut stmt = conn.prepare(
+            "SELECT data_json FROM drafts ORDER BY COALESCE(updated_at, '') DESC, rowid DESC",
+        )?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         for row in rows {
             drafts.push(parse_json(&row?));
@@ -369,7 +369,10 @@ pub fn save_state(conn: &mut Connection, state: &Value) -> Result<(), AvenError>
     } else {
         "false"
     };
-    for (k, v) in [("last_section", last_section.as_str()), ("sidebar_collapsed", sidebar_collapsed)] {
+    for (k, v) in [
+        ("last_section", last_section.as_str()),
+        ("sidebar_collapsed", sidebar_collapsed),
+    ] {
         tx.execute(
             "INSERT INTO ui_state(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -411,8 +414,19 @@ pub fn save_state(conn: &mut Connection, state: &Value) -> Result<(), AvenError>
 // ── Project / task / note writes ───────────────────────────────────────
 
 type ProjectColumns = (
-    String, String, String, String, String, String, String, String, i64,
-    Option<String>, Option<String>, Option<String>, Option<String>,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 fn project_columns(p: &Value) -> ProjectColumns {
@@ -445,7 +459,11 @@ fn upsert_project_tx(tx: &rusqlite::Transaction, p: &Value) -> Result<(), AvenEr
 
     let mut obj = match p {
         Value::Object(m) => m.clone(),
-        _ => return Err(AvenError::InvalidInput("project payload must be an object".into())),
+        _ => {
+            return Err(AvenError::InvalidInput(
+                "project payload must be an object".into(),
+            ))
+        }
     };
     let tasks = obj.remove("tasks").unwrap_or_else(|| json!([]));
     let notes = obj.remove("notes").unwrap_or_else(|| json!([]));
@@ -459,15 +477,42 @@ fn upsert_project_tx(tx: &rusqlite::Transaction, p: &Value) -> Result<(), AvenEr
         }
     }
 
-    let (pid, name, slug, path, status, ptype, category, template_id, favorite, accent, last_opened, created, archived) =
-        project_columns(p);
+    let (
+        pid,
+        name,
+        slug,
+        path,
+        status,
+        ptype,
+        category,
+        template_id,
+        favorite,
+        accent,
+        last_opened,
+        created,
+        archived,
+    ) = project_columns(p);
 
     tx.execute(
         "INSERT INTO projects(id, name, slug, path, status, type, category, template_id,
             favorite, accent_color, last_opened_at, created_at, archived_at, data_json)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
-        params![pid, name, slug, path, status, ptype, category, template_id, favorite,
-            accent, last_opened, created, archived, Value::Object(obj).to_string()],
+        params![
+            pid,
+            name,
+            slug,
+            path,
+            status,
+            ptype,
+            category,
+            template_id,
+            favorite,
+            accent,
+            last_opened,
+            created,
+            archived,
+            Value::Object(obj).to_string()
+        ],
     )?;
 
     if let Value::Array(task_list) = tasks {
@@ -499,9 +544,11 @@ pub fn delete_project_record(conn: &Connection, id: &str) -> Result<(), AvenErro
 /// own tables and are NOT included — use `load_state` for the full graph).
 pub fn get_project(conn: &Connection, id: &str) -> Result<Option<Value>, AvenError> {
     let raw: Option<String> = conn
-        .query_row("SELECT data_json FROM projects WHERE id = ?1", params![id], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT data_json FROM projects WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
         .optional()?;
     Ok(raw.map(|s| parse_json(&s)).filter(|v| v.is_object()))
 }
@@ -510,13 +557,11 @@ pub fn get_project(conn: &Connection, id: &str) -> Result<Option<Value>, AvenErr
 /// value sets it. Indexed columns are recomputed from the merged doc so
 /// `path`/`status`/`archived_at` stay queryable. Task/note child tables
 /// are untouched. Returns the updated project document.
-pub fn patch_project(
-    conn: &Connection,
-    id: &str,
-    patch: &Value,
-) -> Result<Value, AvenError> {
+pub fn patch_project(conn: &Connection, id: &str, patch: &Value) -> Result<Value, AvenError> {
     let Value::Object(patch_map) = patch else {
-        return Err(AvenError::InvalidInput("project patch must be an object".into()));
+        return Err(AvenError::InvalidInput(
+            "project patch must be an object".into(),
+        ));
     };
     let mut project = get_project(conn, id)?
         .ok_or_else(|| AvenError::NotFound(format!("project not found: {id}")))?;
@@ -536,14 +581,41 @@ pub fn patch_project(
             strip_file_node_contents(node);
         }
     }
-    let (pid, name, slug, path, status, ptype, category, template_id, favorite, accent, last_opened, created, archived) =
-        project_columns(&project);
+    let (
+        pid,
+        name,
+        slug,
+        path,
+        status,
+        ptype,
+        category,
+        template_id,
+        favorite,
+        accent,
+        last_opened,
+        created,
+        archived,
+    ) = project_columns(&project);
     conn.execute(
         "UPDATE projects SET name=?2, slug=?3, path=?4, status=?5, type=?6, category=?7,
             template_id=?8, favorite=?9, accent_color=?10, last_opened_at=?11,
             created_at=?12, archived_at=?13, data_json=?14 WHERE id=?1",
-        params![pid, name, slug, path, status, ptype, category, template_id, favorite,
-            accent, last_opened, created, archived, project.to_string()],
+        params![
+            pid,
+            name,
+            slug,
+            path,
+            status,
+            ptype,
+            category,
+            template_id,
+            favorite,
+            accent,
+            last_opened,
+            created,
+            archived,
+            project.to_string()
+        ],
     )?;
     Ok(project)
 }
@@ -605,7 +677,11 @@ pub fn delete_task(conn: &Connection, id: &str) -> Result<(), AvenError> {
     Ok(())
 }
 
-pub fn reorder_tasks(conn: &Connection, project_id: &str, ordered_ids: &[String]) -> Result<(), AvenError> {
+pub fn reorder_tasks(
+    conn: &Connection,
+    project_id: &str,
+    ordered_ids: &[String],
+) -> Result<(), AvenError> {
     for (idx, id) in ordered_ids.iter().enumerate() {
         conn.execute(
             "UPDATE project_tasks SET sort_order = ?1 WHERE id = ?2 AND project_id = ?3",
@@ -615,7 +691,11 @@ pub fn reorder_tasks(conn: &Connection, project_id: &str, ordered_ids: &[String]
     Ok(())
 }
 
-fn insert_note_tx(tx: &rusqlite::Transaction, project_id: &str, n: &Value) -> Result<(), AvenError> {
+fn insert_note_tx(
+    tx: &rusqlite::Transaction,
+    project_id: &str,
+    n: &Value,
+) -> Result<(), AvenError> {
     let id = jstr(n, "id");
     if id.is_empty() {
         return Ok(());
@@ -725,10 +805,21 @@ pub fn save_settings(conn: &Connection, settings: &Value) -> Result<(), AvenErro
     Ok(())
 }
 
-pub fn set_ui_state(conn: &Connection, last_section: &str, sidebar_collapsed: bool) -> Result<(), AvenError> {
+pub fn set_ui_state(
+    conn: &Connection,
+    last_section: &str,
+    sidebar_collapsed: bool,
+) -> Result<(), AvenError> {
     for (k, v) in [
         ("last_section", last_section.to_string()),
-        ("sidebar_collapsed", if sidebar_collapsed { "true".into() } else { "false".into() }),
+        (
+            "sidebar_collapsed",
+            if sidebar_collapsed {
+                "true".into()
+            } else {
+                "false".into()
+            },
+        ),
     ] {
         conn.execute(
             "INSERT INTO ui_state(key, value) VALUES(?1, ?2)
@@ -822,7 +913,9 @@ pub fn media_delete(conn: &Connection, id: &str) -> Result<(), AvenError> {
 
 #[allow(dead_code)] // used by diagnostics/future admin views
 pub fn media_list(conn: &Connection) -> Result<Vec<MediaRow>, AvenError> {
-    let mut stmt = conn.prepare(&format!("SELECT {MEDIA_COLS} FROM media ORDER BY created_at ASC"))?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {MEDIA_COLS} FROM media ORDER BY created_at ASC"
+    ))?;
     let rows = stmt.query_map([], media_row_from)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -924,8 +1017,17 @@ mod tests {
 
         let task = json!({"id":"t2","title":"Two","status":"in_progress","priority":"low"});
         upsert_task(&mut g, "p1", &task).unwrap();
-        upsert_note(&mut g, "p1", &json!({"id":"n2","title":"N2","content":"x","updatedAt":"2026-01-06T00:00:00Z"})).unwrap();
-        upsert_draft(&mut g, &json!({"id":"d2","status":"draft","data":{},"updatedAt":"u"})).unwrap();
+        upsert_note(
+            &mut g,
+            "p1",
+            &json!({"id":"n2","title":"N2","content":"x","updatedAt":"2026-01-06T00:00:00Z"}),
+        )
+        .unwrap();
+        upsert_draft(
+            &mut g,
+            &json!({"id":"d2","status":"draft","data":{},"updatedAt":"u"}),
+        )
+        .unwrap();
         log_activity(&mut g, &json!({"id":"a2","projectId":"p1","projectName":"Demo","category":"task","action":"added","timestamp":"2026-01-07T00:00:00Z"})).unwrap();
 
         let loaded = load_state(&g).unwrap();
@@ -944,7 +1046,10 @@ mod tests {
         assert!(loaded["drafts"].as_array().unwrap().is_empty());
 
         delete_project_record(&g, "p1").unwrap();
-        assert!(load_state(&g).unwrap()["projects"].as_array().unwrap().is_empty());
+        assert!(load_state(&g).unwrap()["projects"]
+            .as_array()
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -952,8 +1057,18 @@ mod tests {
         let (_dir, db) = test_db();
         let mut g = db.lock().unwrap();
         upsert_project(&mut g, &sample_state()["projects"][0]).unwrap();
-        upsert_task(&mut g, "p1", &json!({"id":"ta","title":"A","status":"todo"})).unwrap();
-        upsert_task(&mut g, "p1", &json!({"id":"tb","title":"B","status":"todo"})).unwrap();
+        upsert_task(
+            &mut g,
+            "p1",
+            &json!({"id":"ta","title":"A","status":"todo"}),
+        )
+        .unwrap();
+        upsert_task(
+            &mut g,
+            "p1",
+            &json!({"id":"tb","title":"B","status":"todo"}),
+        )
+        .unwrap();
         reorder_tasks(&g, "p1", &["tb".into(), "ta".into(), "t1".into()]).unwrap();
         let loaded = load_state(&g).unwrap();
         let tasks = loaded["projects"][0]["tasks"].as_array().unwrap();
@@ -979,7 +1094,9 @@ mod tests {
         assert_eq!(loaded["settings"], json!({}));
         assert!(std::fs::read_dir(&media).unwrap().next().is_none());
         // migrations table survives
-        let n: i64 = g.query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0)).unwrap();
+        let n: i64 = g
+            .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
         assert!(n >= 1);
     }
 }

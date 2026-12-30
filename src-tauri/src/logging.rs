@@ -95,8 +95,11 @@ fn prune_old_logs(log_dir: &Path) {
                 .filter_map(|e| {
                     let p = e.path();
                     let name = p.file_name()?.to_string_lossy().to_string();
-                    if !(name == "veyn.log" || name.starts_with("veyn.log.")
-                        || name == "aven.log" || name.starts_with("aven.log.")) {
+                    if !(name == "veyn.log"
+                        || name.starts_with("veyn.log.")
+                        || name == "aven.log"
+                        || name.starts_with("aven.log."))
+                    {
                         return None;
                     }
                     let size = std::fs::metadata(&p).ok()?.len();

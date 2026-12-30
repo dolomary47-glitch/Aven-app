@@ -36,11 +36,7 @@ pub fn veyn_root_dir() -> Result<PathBuf, AvenError> {
             .map(|h| h.join(".local").join("veyn"))
             .ok_or_else(|| AvenError::Path("home directory unavailable".into()))?,
         OsKind::Macos => dirs::home_dir()
-            .map(|h| {
-                h.join("Library")
-                    .join("Application Support")
-                    .join("Veyn")
-            })
+            .map(|h| h.join("Library").join("Application Support").join("Veyn"))
             .ok_or_else(|| AvenError::Path("home directory unavailable".into()))?,
         OsKind::Windows => dirs::data_local_dir()
             .map(|d| d.join("Veyn"))
@@ -57,9 +53,9 @@ pub fn veyn_root_dir() -> Result<PathBuf, AvenError> {
 fn migrate_legacy_root(new_root: &PathBuf) {
     let legacy = match detect_os() {
         OsKind::Linux => dirs::home_dir().map(|h| h.join(".local").join("aven")),
-        OsKind::Macos => dirs::home_dir().map(|h| {
-            h.join("Library").join("Application Support").join("AVEN")
-        }),
+        OsKind::Macos => {
+            dirs::home_dir().map(|h| h.join("Library").join("Application Support").join("AVEN"))
+        }
         OsKind::Windows => dirs::data_local_dir().map(|d| d.join("AVEN")),
     };
     let Some(legacy) = legacy else { return };
@@ -132,9 +128,8 @@ pub fn system_profile() -> SystemProfile {
 
 /// Ensures `dir` exists, creating parents as needed.
 pub fn ensure_dir(dir: &std::path::Path) -> Result<(), AvenError> {
-    std::fs::create_dir_all(dir).map_err(|e| {
-        AvenError::Path(format!("failed to create {}: {e}", dir.display()))
-    })?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| AvenError::Path(format!("failed to create {}: {e}", dir.display())))?;
     Ok(())
 }
 

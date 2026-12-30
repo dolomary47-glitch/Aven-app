@@ -9,10 +9,10 @@ use crate::error::AvenError;
 use crate::fsops;
 use crate::pty::{self, PtySession};
 use crate::state::AppState;
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::collections::HashMap;
 use tauri::State;
 
 type TerminalMap = Arc<Mutex<HashMap<String, PtySession>>>;
@@ -157,10 +157,7 @@ pub async fn pty_resize(
 }
 
 #[tauri::command]
-pub async fn pty_close(
-    state: State<'_, AppState>,
-    session_id: String,
-) -> Result<(), AvenError> {
+pub async fn pty_close(state: State<'_, AppState>, session_id: String) -> Result<(), AvenError> {
     let terminals = state.terminals_arc();
     let tombstones = state.terminal_tombstones.clone();
     tauri::async_runtime::spawn_blocking(move || {
