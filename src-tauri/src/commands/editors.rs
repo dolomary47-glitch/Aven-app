@@ -242,6 +242,7 @@ fn is_terminal_editor(probe: &EditorProbe) -> bool {
 
 /// Linux terminal emulators in preference order: (binary, argv prefix
 /// builder). Each entry maps to `emulator <prefix...> <editor> <args>`.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn linux_terminal_emulators() -> &'static [(&'static str, TerminalStyle)] {
     &[
         ("kgx", TerminalStyle::DoubleDash),
@@ -255,6 +256,7 @@ fn linux_terminal_emulators() -> &'static [(&'static str, TerminalStyle)] {
     ]
 }
 
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TerminalStyle {
     /// `emulator -- cmd args...`
@@ -268,6 +270,7 @@ enum TerminalStyle {
 /// Build the argv used to launch `exe` + `args` inside `emulator`.
 /// Pure function — unit-tested for space/special-char safety (argv is
 /// passed verbatim to `Command`, never through a shell).
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn build_terminal_argv(
     emulator: &str,
     style: TerminalStyle,
@@ -313,6 +316,8 @@ enum LaunchPlan {
     /// Direct spawn: `exe args...`
     Direct { exe: String, args: Vec<String> },
     /// Linux/Windows terminal emulator wrapping the editor.
+    /// (Never constructed on macOS — Terminal.app uses a .command script.)
+    #[cfg(not(target_os = "macos"))]
     Terminal { argv: Vec<OsString> },
     /// macOS Terminal.app via a temp `.command` script.
     #[cfg(target_os = "macos")]
@@ -482,6 +487,7 @@ pub async fn launch_editor(
                 spawn_detached(Path::new(&exe), &args)?;
                 Ok(json!({ "launched": true, "via": "direct", "exe": exe }))
             }
+            #[cfg(not(target_os = "macos"))]
             LaunchPlan::Terminal { argv } => {
                 if argv.is_empty() {
                     return Err(AvenError::Internal("empty terminal argv".into()));

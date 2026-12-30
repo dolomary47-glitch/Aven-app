@@ -93,6 +93,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          # Empty-string secrets count as "set" for Tauri — unset them so
+          # updater signing is skipped cleanly instead of failing.
+          for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
           CONFIG=$(node -e '
             const c = { bundle: {} };
             if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {
@@ -298,7 +303,7 @@ jobs:
           rm -f "$CERT_PATH"
           echo "APPLE_SIGNING_IDENTITY_IMPORTED=true" >> "$GITHUB_ENV"
 
-      - name: Build Veyn (.dmg)
+      - name: Build Veyn (.app + .dmg)
         working-directory: src-tauri
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -308,18 +313,34 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          # Empty-string secrets count as "set" for Tauri — unset them so
+          # codesigning/updater signing is skipped cleanly instead of failing.
+          for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+                   APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
+          if [ "${APPLE_SIGNING_IDENTITY_IMPORTED:-}" != "true" ] || [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            unset APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
           CONFIG=$(node -e '
             const c = { bundle: {} };
             if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {
               c.bundle.createUpdaterArtifacts = false;
               console.log("::notice::TAURI_SIGNING_PRIVATE_KEY not set — building without updater artifacts");
             }
+            if (!process.env.APPLE_SIGNING_IDENTITY) {
+              // Ad-hoc sign so Apple Silicon gets a valid local signature
+              // without querying a keychain identity.
+              c.bundle.macOS = { signingIdentity: "-" };
+            }
             console.log(JSON.stringify(c));
           ')
+          # The updater payload (*.app.tar.gz + .sig) is produced from the
+          # `app` bundle — `dmg` alone does not emit it.
           if [ "$CONFIG" = '{"bundle":{}}' ]; then
-            npx tauri build --bundles dmg --target ${{ matrix.target }}
+            npx tauri build --bundles app,dmg --target ${{ matrix.target }}
           else
-            npx tauri build --bundles dmg --target ${{ matrix.target }} --config "$CONFIG"
+            npx tauri build --bundles app,dmg --target ${{ matrix.target }} --config "$CONFIG"
           fi
 
       - name: Collect release assets
