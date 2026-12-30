@@ -117,15 +117,17 @@ jobs:
 
   rust-macos:
     name: Rust checks (macOS ${{ matrix.arch }})
-    runs-on: ${{ matrix.os }}
+    # Both arches cross-compile on the Intel runner pool — macos-15
+    # (arm64) hosted runners queue for a very long time on free plans.
+    runs-on: macos-15-intel
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            arch: arm64
-          - os: macos-15-intel
-            arch: x86_64
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v4
 
@@ -135,10 +137,13 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ci-${{ matrix.target }}
 
       - name: Install frontend dependencies
         run: npm ci
@@ -148,4 +153,4 @@ jobs:
 
       - name: cargo check
         working-directory: src-tauri
-        run: cargo check --lib
+        run: cargo check --lib --target ${{ matrix.target }}

@@ -232,17 +232,19 @@ jobs:
 
   build-macos:
     name: Build macOS dmg (${{ matrix.arch }})
-    runs-on: ${{ matrix.os }}
+    # Cross-compile aarch64 on the Intel runner pool — macos-15 (arm64)
+    # hosted runners queue for a very long time on free plans.
+    runs-on: macos-15-intel
     needs: validate
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            arch: arm64
+          - arch: arm64
+            target: aarch64-apple-darwin
             target_arch: aarch64
-          - os: macos-15-intel
-            arch: x86_64
+          - arch: x86_64
+            target: x86_64-apple-darwin
             target_arch: x86_64
     steps:
       - uses: actions/checkout@v4
@@ -253,11 +255,13 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          key: release
+          key: release-${{ matrix.target }}
 
       - name: Install frontend dependencies
         run: npm ci
@@ -306,21 +310,23 @@ jobs:
             console.log(JSON.stringify(c));
           ')
           if [ "$CONFIG" = '{"bundle":{}}' ]; then
-            npx tauri build --bundles dmg
+            npx tauri build --bundles dmg --target ${{ matrix.target }}
           else
-            npx tauri build --bundles dmg --config "$CONFIG"
+            npx tauri build --bundles dmg --target ${{ matrix.target }} --config "$CONFIG"
           fi
 
       - name: Collect release assets
         run: |
           mkdir -p release-assets
-          DMG_COUNT=$(find src-tauri/target/release/bundle/dmg -name '*.dmg' | wc -l | tr -d ' ')
+          # --target builds land under target/<triple>/release/bundle
+          BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/dmg"
+          DMG_COUNT=$(find "$BUNDLE_DIR" -name '*.dmg' | wc -l | tr -d ' ')
           echo "dmg count: $DMG_COUNT"
           if [ "$DMG_COUNT" != "1" ]; then
             echo "::error::Expected exactly 1 .dmg, found $DMG_COUNT"
             exit 1
           fi
-          DMG=$(find src-tauri/target/release/bundle/dmg -name '*.dmg' | head -1)
+          DMG=$(find "$BUNDLE_DIR" -name '*.dmg' | head -1)
           cp "$DMG" "release-assets/Veyn_${{ needs.validate.outputs.version }}_${{ matrix.target_arch }}.dmg"
           ls -la release-assets/
 
