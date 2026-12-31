@@ -93,6 +93,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          # Drop stale bundles — rust-cache restores target/ between runs
+          # and old bundle outputs must never leak into release-assets.
+          rm -rf src-tauri/target/release/bundle
           # Empty-string secrets count as "set" for Tauri — unset them so
           # updater signing is skipped cleanly instead of failing.
           for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
@@ -115,13 +118,19 @@ jobs:
       - name: Collect release assets
         run: |
           mkdir -p release-assets
-          # Installers + updater payloads (.AppImage.tar.gz) + signatures.
-          # Per-runner latest.json (if the bundler emits one) is NOT copied —
-          # the release job generates a single combined manifest instead.
-          find src-tauri/target/release/bundle -type f \
-            \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \
-               -o -name '*.tar.gz' -o -name '*.nsis.zip' -o -name '*.msi.zip' \
-               -o -name '*.sig' \) \
+          # Scope to the exact Tauri output dirs (-maxdepth 1) so stale or
+          # nested files can never leak into the release. Updater payloads
+          # (.AppImage.tar.gz) + .sig files live next to the installer.
+          B="src-tauri/target/release/bundle"
+          find "$B/appimage" -maxdepth 1 -type f \
+            \( -name '*.AppImage' -o -name '*.AppImage.sig' \
+               -o -name '*.AppImage.tar.gz' -o -name '*.AppImage.tar.gz.sig' \) \
+            -exec cp {} release-assets/ \;
+          find "$B/deb" -maxdepth 1 -type f \
+            \( -name '*.deb' -o -name '*.deb.sig' \) \
+            -exec cp {} release-assets/ \;
+          find "$B/rpm" -maxdepth 1 -type f \
+            \( -name '*.rpm' -o -name '*.rpm.sig' \) \
             -exec cp {} release-assets/ \;
           ls -la release-assets/
 
@@ -182,6 +191,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           WINDOWS_CERT_THUMBPRINT: ${{ env.WINDOWS_CERT_THUMBPRINT }}
         run: |
+          # Drop stale bundles — rust-cache restores target/ between runs
+          # and old bundle outputs must never leak into release-assets.
+          rm -rf src-tauri/target/release/bundle
           CONFIG=$(node -e '
             const c = { bundle: {} };
             if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {
@@ -227,14 +239,22 @@ jobs:
           WINDOWS_CERT_THUMBPRINT: ${{ env.WINDOWS_CERT_THUMBPRINT }}
 
       - name: Collect release assets
-        shell: pwsh
+        shell: bash
         run: |
-          New-Item -ItemType Directory -Force release-assets | Out-Null
-          # Installers + updater payloads (.nsis.zip/.msi.zip/.tar.gz) + .sig files
-          Get-ChildItem -Recurse src-tauri/target/release/bundle -Include `
-            *.exe,*.msi,*.nsis.zip,*.msi.zip,*.tar.gz,*.sig |
-            Copy-Item -Destination release-assets/
-          Get-ChildItem release-assets
+          mkdir -p release-assets
+          # Scope to the exact Tauri output dirs (-maxdepth 1): msi/ holds
+          # the .msi installer, nsis/ holds the .exe setup + updater payload.
+          B="src-tauri/target/release/bundle"
+          for d in msi nsis; do
+            if [ -d "$B/$d" ]; then
+              find "$B/$d" -maxdepth 1 -type f \
+                \( -name '*.msi' -o -name '*.msi.sig' \
+                   -o -name '*.exe' -o -name '*.nsis.zip' \
+                   -o -name '*.nsis.zip.sig' -o -name '*.sig' \) \
+                -exec cp {} release-assets/ \;
+            fi
+          done
+          ls -la release-assets/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -313,6 +333,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          # Drop stale bundles — rust-cache restores target/ between runs
+          # and old bundle outputs must never leak into release-assets.
+          rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
           # Empty-string secrets count as "set" for Tauri — unset them so
           # codesigning/updater signing is skipped cleanly instead of failing.
           for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
@@ -346,20 +369,25 @@ jobs:
       - name: Collect release assets
         run: |
           mkdir -p release-assets
-          # --target builds land under target/<triple>/release/bundle
-          BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/dmg"
-          DMG_COUNT=$(find "$BUNDLE_DIR" -name '*.dmg' | wc -l | tr -d ' ')
+          # --target builds land under target/<triple>/release/bundle;
+          # scope each find to its exact output dir (-maxdepth 1).
+          BASE="src-tauri/target/${{ matrix.target }}/release/bundle"
+          DMG_DIR="$BASE/dmg"
+          DMG_COUNT=$(find "$DMG_DIR" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ')
           echo "dmg count: $DMG_COUNT"
           if [ "$DMG_COUNT" != "1" ]; then
             echo "::error::Expected exactly 1 .dmg, found $DMG_COUNT"
             exit 1
           fi
-          DMG=$(find "$BUNDLE_DIR" -name '*.dmg' | head -1)
+          DMG=$(find "$DMG_DIR" -maxdepth 1 -name '*.dmg' | head -1)
           cp "$DMG" "release-assets/Veyn_${{ needs.validate.outputs.version }}_${{ matrix.target_arch }}.dmg"
-          # Updater payload (.app.tar.gz) + signature live outside bundle/dmg
-          find "src-tauri/target/${{ matrix.target }}/release/bundle" -type f \
-            \( -name '*.app.tar.gz' -o -name '*.tar.gz.sig' -o -name '*.sig' \) \
-            -exec cp {} release-assets/ \;
+          # Updater payload (.app.tar.gz) + signature live in bundle/macos
+          MACOS_DIR="$BASE/macos"
+          if [ -d "$MACOS_DIR" ]; then
+            find "$MACOS_DIR" -maxdepth 1 -type f \
+              \( -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' -o -name '*.sig' \) \
+              -exec cp {} release-assets/ \;
+          fi
           ls -la release-assets/
 
       - uses: actions/upload-artifact@v4
@@ -411,6 +439,8 @@ jobs:
             n=$(find "$dir" -type f -name "$pat" | wc -l | tr -d ' ')
             echo "$dir/$pat -> $n (expected $want)"
             if [ "$n" != "$want" ]; then
+              echo "--- contents of $dir ---"
+              find "$dir" -maxdepth 2 -type f | sort
               echo "::error::Expected $want file(s) matching $pat in $dir, found $n"
               exit 1
             fi
