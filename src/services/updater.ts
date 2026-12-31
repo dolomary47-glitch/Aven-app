@@ -3,7 +3,7 @@ import { invokeAven, isTauriRuntime } from './tauriBridge';
 
 export { isTauriRuntime };
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 export const APP_WEBSITE_URL = 'https://veyn.app';
 
 export interface AppUpdateInfo {

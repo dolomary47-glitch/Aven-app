@@ -1089,6 +1089,7 @@ export function SettingsView({
                 A space for everything you build. Veyn keeps your projects, files, terminal sessions,
                 external editors, tasks, notes, and local Git together in one calm workspace.
               </p>
+              <p className="text-xs text-[var(--text-muted)]">This is v1.0.1 — updater test build.</p>
 
               {availableUpdate && onInstallUpdate && (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl border border-[var(--lime)]/45 bg-[var(--lime)]/10 max-w-xl">
