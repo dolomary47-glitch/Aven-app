@@ -95,7 +95,7 @@ jobs:
         run: |
           # Drop stale bundles — rust-cache restores target/ between runs
           # and old bundle outputs must never leak into release-assets.
-          rm -rf src-tauri/target/release/bundle
+          rm -rf target/release/bundle
           # Empty-string secrets count as "set" for Tauri — unset them so
           # updater signing is skipped cleanly instead of failing.
           for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
@@ -193,7 +193,12 @@ jobs:
         run: |
           # Drop stale bundles — rust-cache restores target/ between runs
           # and old bundle outputs must never leak into release-assets.
-          rm -rf src-tauri/target/release/bundle
+          rm -rf target/release/bundle
+          # Empty-string secrets count as "set" for Tauri — unset them so
+          # updater signing is skipped cleanly instead of failing.
+          for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
           CONFIG=$(node -e '
             const c = { bundle: {} };
             if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {
@@ -335,7 +340,7 @@ jobs:
         run: |
           # Drop stale bundles — rust-cache restores target/ between runs
           # and old bundle outputs must never leak into release-assets.
-          rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
+          rm -rf "target/${{ matrix.target }}/release/bundle"
           # Empty-string secrets count as "set" for Tauri — unset them so
           # codesigning/updater signing is skipped cleanly instead of failing.
           for v in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
@@ -381,12 +386,18 @@ jobs:
           fi
           DMG=$(find "$DMG_DIR" -maxdepth 1 -name '*.dmg' | head -1)
           cp "$DMG" "release-assets/Veyn_${{ needs.validate.outputs.version }}_${{ matrix.target_arch }}.dmg"
-          # Updater payload (.app.tar.gz) + signature live in bundle/macos
+          # Updater payload (.app.tar.gz) + signature live in bundle/macos.
+          # Rename per-arch — both matrix legs produce identically-named
+          # archives and would collide in the combined release assets.
           MACOS_DIR="$BASE/macos"
           if [ -d "$MACOS_DIR" ]; then
-            find "$MACOS_DIR" -maxdepth 1 -type f \
-              \( -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' -o -name '*.sig' \) \
-              -exec cp {} release-assets/ \;
+            TAR=$(find "$MACOS_DIR" -maxdepth 1 -type f -name '*.app.tar.gz' | head -1)
+            if [ -n "$TAR" ]; then
+              cp "$TAR" "release-assets/Veyn_${{ needs.validate.outputs.version }}_${{ matrix.target_arch }}.app.tar.gz"
+              if [ -f "${TAR}.sig" ]; then
+                cp "${TAR}.sig" "release-assets/Veyn_${{ needs.validate.outputs.version }}_${{ matrix.target_arch }}.app.tar.gz.sig"
+              fi
+            fi
           fi
           ls -la release-assets/
 
@@ -489,16 +500,43 @@ jobs:
           const repo = "dolomary47-glitch/Veyn-app";
           // Each runner only produces its own updater payload + .sig —
           // merge them into the single manifest the updater endpoint serves.
+          // Prefer payloads that have a sibling .sig; fall back to the
+          // archive-style updater artifacts Tauri v2 emits.
           const specs = [
-            { key: "linux-x86_64",   dir: "artifacts/linux",       match: (n) => n.endsWith(".AppImage.tar.gz") },
-            { key: "windows-x86_64", dir: "artifacts/windows",     match: (n) => n.endsWith(".nsis.zip") || n.endsWith(".msi.zip") },
-            { key: "darwin-aarch64", dir: "artifacts/macos-arm64", match: (n) => n.endsWith(".app.tar.gz") },
-            { key: "darwin-x86_64",  dir: "artifacts/macos-x86_64", match: (n) => n.endsWith(".app.tar.gz") },
+            { key: "linux-x86_64",   dir: "artifacts/linux",        candidates: [
+              (n) => n.endsWith(".AppImage") && !n.endsWith(".tar.gz"),
+              (n) => n.endsWith(".AppImage.tar.gz"),
+            ]},
+            { key: "windows-x86_64", dir: "artifacts/windows",      candidates: [
+              (n) => (n.endsWith(".exe") || n.endsWith(".msi")) && !n.endsWith(".zip"),
+              (n) => n.endsWith(".nsis.zip") || n.endsWith(".msi.zip"),
+            ]},
+            { key: "darwin-aarch64", dir: "artifacts/macos-arm64",  candidates: [
+              (n) => n.endsWith(".app.tar.gz"),
+            ]},
+            { key: "darwin-x86_64",  dir: "artifacts/macos-x86_64", candidates: [
+              (n) => n.endsWith(".app.tar.gz"),
+            ]},
           ];
+          // Pick the first candidate payload that has a sibling "<payload>.sig";
+          // if none is signed, return the first payload anyway so the missing
+          // signature is reported instead of silently dropping the platform.
+          const pickPayload = (dir, candidates) => {
+            const files = fs.readdirSync(dir);
+            for (const match of candidates) {
+              const p = files.find(match);
+              if (p && fs.existsSync(path.join(dir, p + ".sig"))) return p;
+            }
+            for (const match of candidates) {
+              const p = files.find(match);
+              if (p) return p;
+            }
+            return null;
+          };
           const platforms = {}, missing = [];
           for (const s of specs) {
             if (!fs.existsSync(s.dir)) { missing.push(s.key + ": artifact dir missing"); continue; }
-            const payload = fs.readdirSync(s.dir).find(s.match);
+            const payload = pickPayload(s.dir, s.candidates);
             if (!payload) { missing.push(s.key + ": no updater payload"); continue; }
             const sigPath = path.join(s.dir, payload + ".sig");
             if (!fs.existsSync(sigPath)) { missing.push(s.key + ": missing " + payload + ".sig"); continue; }
